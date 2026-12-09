@@ -346,6 +346,24 @@ $('#queue').addEventListener('click', async e => {
     drawS();
   }catch(err){ island('Hat nicht geklappt: ' + err.message, true); }
 });
+/* Tags beim Merken vervollständigen: Vorschläge zum letzten Wort nach dem Komma */
+{
+  const inp = $('#addtags'), box = $('#tsugg');
+  const parts = () => inp.value.split(',');
+  const show = () => {
+    const ps = parts(), cur = ps.at(-1).trim().toLowerCase(), done = new Set(ps.slice(0, -1).map(x => x.trim().toLowerCase()));
+    const opts = tagCounts().map(x => x[0]).filter(t => !done.has(t.toLowerCase()) && (!cur || t.toLowerCase().includes(cur)) && t.toLowerCase() !== cur).slice(0, 12);
+    box.hidden = !opts.length || document.activeElement !== inp;
+    box.innerHTML = opts.map(t => { const i = cur ? t.toLowerCase().indexOf(cur) : -1;
+      const lbl = i < 0 ? esc(t) : esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + cur.length)) + '</mark>' + esc(t.slice(i + cur.length));
+      return `<button type="button" class="chip press" data-t="${esc(t)}">${lbl}</button>`; }).join('');
+  };
+  const pick = t => { const ps = parts(); ps[ps.length - 1] = (ps.length > 1 ? ' ' : '') + t; inp.value = ps.join(',') + ', '; inp.focus(); show(); };
+  inp.addEventListener('input', show); inp.addEventListener('focus', show);
+  inp.addEventListener('blur', () => setTimeout(() => { if(document.activeElement !== inp) box.hidden = true; }, 150));
+  inp.addEventListener('keydown', e => { if((e.key === 'Tab' || e.key === 'Enter') && !box.hidden && parts().at(-1).trim()){ const f = box.querySelector('.chip'); if(f){ e.preventDefault(); pick(f.dataset.t); } } });
+  box.addEventListener('pointerdown', e => { const b = e.target.closest('.chip'); if(b){ e.preventDefault(); pick(b.dataset.t); } });
+}
 $('#addform').addEventListener('submit', async e => {
   e.preventDefault();
   const urls = $('#addurl').value.split(/\s+/).filter(u => /^https?:\/\//.test(u));
@@ -358,7 +376,7 @@ $('#addform').addEventListener('submit', async e => {
       const r = await upload(`/warteliste/${id}.json`, JSON.stringify(item, null, 2));
       queue.unshift({...item, file:r.path_lower, rev:r.rev});
     }
-    $('#addurl').value = ''; $('#addtags').value = ''; $('#addurl').blur(); drawS(); island('Gemerkt · lädt, sobald Reel auf dem Mac läuft');
+    $('#addurl').value = ''; $('#addtags').value = ''; $('#tsugg').hidden = true; $('#addurl').blur(); drawS(); island('Gemerkt · lädt, sobald Reel auf dem Mac läuft');
   }catch(err){ island('Nicht gemerkt: ' + err.message, true); }
 });
 
