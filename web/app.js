@@ -231,6 +231,7 @@ const exThumb = e => e.v ? thumb(e.v) : `<div class="thumb letter">${esc((e.name
 const lastOf = t => (t.log || []).at(-1)?.date;
 
 function drawT(){
+  $('#tview').classList.toggle('detail', !!openT);
   if(!openT){
     $('#tview').innerHTML = `<header class="head"><div class="t"><div class="sub">${trainings.length ? trainings.length + ' Training' + (trainings.length > 1 ? 's' : '') : 'Noch keine Trainings'}</div><h1>Training</h1></div></header>
     ${trainings.map((t, i) => `<div class="card tcard" style="animation-delay:${i*40}ms">
@@ -468,6 +469,14 @@ function fitScreen(){
   if(on){ document.documentElement.style.setProperty('--sh', sh + 'px'); document.documentElement.style.setProperty('--gap', Math.max(0, sh - innerHeight) + 'px'); }
 }
 fitScreen(); addEventListener('resize', fitScreen); addEventListener('orientationchange', () => setTimeout(fitScreen, 300));
+
+document.addEventListener('keydown', e => {
+  if(e.target.closest('input,textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if(e.key === 'Escape'){ if($('#sheet').classList.contains('open')) closeSheet(); return; }
+  if(W){ if(e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); ($('#rskip') || $('#wdone') || $('#wfin'))?.click(); } return; }
+  if(e.key === 't'){ openT = null; go('training'); } else if(e.key === 's') go('sammlung');
+  else if(e.key === '/' && view === 'sammlung'){ e.preventDefault(); $('#search').focus(); }
+});
 
 /* ═══════════ Start ═══════════ */
 $('#logout').onclick = logout;

@@ -17,7 +17,7 @@ Reel öffnen – die Oberfläche erscheint im Browser unter http://localhost:505
 
 - **Hinzufügen** – Instagram-Link(s) einfügen, Tags dazu (Enter oder Komma trennt), «Hinzufügen»
 - **Filtern** – oben auf Tags klicken; mehrere Tags zeigen nur Videos, die alle davon haben. Darunter lassen sich alle Videos eines Accounts anzeigen
-- **Blockansicht** – Klick auf ein Video: gross abspielen, Tags und Notiz ändern, im Finder zeigen, löschen (landet im Papierkorb)
+- **Mac-App**: kleine Statusseite (Ablage, Login, laufende Downloads). Sammlung und Trainings laufen in der Web-App.
 - **Beenden** – oben rechts
 
 Alle Videos liegen in einem Ordner, zuerst `~/Sportuebungen`. Unten auf der Seite lässt er sich mit **«Ordner wählen …»** ändern, z. B. auf einen Ordner in iCloud Drive. Neben jedem Video liegt eine `.json` mit Link, Account, Caption, Tags und Notiz.
