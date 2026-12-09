@@ -119,6 +119,8 @@ async function loadAll(){
     download('/trainings.json').catch(e => { if(e.status === 409) return null; throw e; }),
     loadQueue(),
   ]);
+  if(!entries.length){ // leerer App-Ordner: eine Datei anlegen, damit der Ordner in der Dropbox sichtbar wird
+    try{ await upload('/LIESMICH.txt', 'Dieser Ordner gehört zu Reel.\nWähle ihn in der Mac-App unter «Ordner wählen …» als Ablage aus.\n'); }catch{} }
   files = new Map(entries.map(e => [e.name, e]));
   indexBuilt = idx?.built || null;
   const built = indexBuilt ? Date.parse(indexBuilt) : 0;
