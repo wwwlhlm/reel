@@ -30,6 +30,7 @@ const headerJson = o => JSON.stringify(o).replace(/[\u007f-￿]/g, c => '\\u' + 
 let auth = ls.get('reel.auth', null);
 
 async function login(){
+  const add = new URLSearchParams(location.search).get('add'); if(add) try{ sessionStorage.setItem('reel.add', add); }catch{}
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
   const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
   try{ sessionStorage.setItem('reel.verifier', verifier); }catch{}
@@ -143,7 +144,7 @@ async function loadAll(){
   if(tr){ const d = JSON.parse(tr.text); trainings = d.trainings || []; trRev = tr.meta.rev; } else { trainings = []; trRev = null; }
   queue = q;
   ls.set('reel.cache', {videos, trainings, built:indexBuilt});
-  render(); loadThumbs();
+  render(); loadThumbs(); if($('#inwrap')){ drawQueue(); drawInbox(); }
   $('#sync').textContent = indexBuilt ? 'Mac zuletzt ' + ago(indexBuilt) : 'Noch keine Videos vom Mac';
 }
 function metaToVideo(name, m){
@@ -212,7 +213,7 @@ let view = 'training', openT = null, tagF = null, q = '';
 function go(v){ view = v; $('#v-training').hidden = v !== 'training'; $('#v-sammlung').hidden = v !== 'sammlung';
   document.querySelectorAll('.dock-item').forEach(b => b.dataset.go === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   render(); scrollTo(0, 0); }
-function render(){ if(!auth) return; view === 'training' ? drawT() : drawS(); }
+function render(){ if(!auth) return; view === 'training' ? drawT() : drawS(); updateBadge(); }
 $('#dock').addEventListener('click', e => { const b = e.target.closest('[data-go]'); if(!b) return; if(b.dataset.go === 'training') openT = null; go(b.dataset.go); });
 
 function sheet(title, body){
@@ -327,28 +328,19 @@ function drawS(){
   $('#grid').innerHTML = list.map((v, i) => `<button class="vb press" data-v="${esc(v.name)}" style="animation-delay:${Math.min(i, 12) * 25}ms">
     ${thumb(v.name, v.duration ? `<span class="len">${Math.floor(v.duration / 60)}:${String(Math.round(v.duration % 60)).padStart(2, '0')}</span>` : '')}
     <div class="m"><span>${esc(v.title)}</span><span class="tg">${esc(v.tags.join(', ') || 'ohne Tags')}</span><span class="a">@${esc(v.uploader)}</span></div></button>`).join('')
-    || `<div class="card empty" style="grid-column:1/-1">${videos.length ? 'Nichts gefunden.' : 'Noch keine Videos. Merk dir oben einen Link – Reel auf dem Mac lädt ihn.'}</div>`;
-  $('#queue').hidden = !queue.length;
-  $('#queue').innerHTML = `<div class="label" style="margin-bottom:4px">Warteliste · Reel auf dem Mac lädt diese Links</div>` + queue.map((it, i) => `<div class="qrow">
-    <span class="u">${esc(it.url.replace(/^https?:\/\/(www\.)?/, ''))}${it.tags?.length ? ` · ${esc(it.tags.join(', '))}` : ''}${it.detail ? `<br><small style="color:var(--bad)">${esc(it.detail)}</small>` : ''}</span>
-    <span class="st ${it.status === 'fehler' ? 'err' : ''}">${it.status === 'fehler' ? 'Fehler' : it.status === 'lädt' ? 'lädt' : 'wartet auf Mac'}</span>
-    ${it.status === 'fehler' ? `<button class="pill pill-dark press" data-retry="${i}">Nochmal</button>` : ''}<button class="icon-btn press" data-qdel="${i}" aria-label="Aus der Warteliste entfernen">${IC.x}</button></div>`).join('');
+    || `<div class="card empty" style="grid-column:1/-1">${videos.length ? 'Nichts gefunden.' : 'Noch keine Videos. Tippe unten auf + und merk dir einen Link – Reel auf dem Mac lädt ihn.'}</div>`;
+  updateBadge();
 }
 $('#chips').addEventListener('click', e => { const b = e.target.closest('.chip'); if(b){ tagF = b.dataset.t || null; drawS(); } });
 $('#search').addEventListener('input', e => { q = e.target.value.trim().toLowerCase(); drawS(); });
 $('#grid').addEventListener('click', e => { const b = e.target.closest('.vb'); if(b) openVideo(b.dataset.v); });
-$('#queue').addEventListener('click', async e => {
-  const r = e.target.closest('[data-retry]'), d = e.target.closest('[data-qdel]');
-  if(!r && !d) return;
-  try{
-    if(r){ const item = queue[+r.dataset.retry]; const {file, rev, ...data} = item; data.status = 'wartet'; data.detail = ''; await upload(file, JSON.stringify(data, null, 2)); item.status = 'wartet'; item.detail = ''; }
-    else { const item = queue[+d.dataset.qdel]; await rpc('files/delete_v2', {path:item.file}); queue = queue.filter(x => x !== item); }
-    drawS();
-  }catch(err){ island('Hat nicht geklappt: ' + err.message, true); }
-});
-/* Tags beim Merken vervollständigen: Vorschläge zum letzten Wort nach dem Komma */
-{
-  const inp = $('#addtags'), box = $('#tsugg');
+
+/* ─── Erfassen: Link merken, Warteliste, Eingang (Videos ohne Tags) ─── */
+const inbox = () => videos.filter(v => !v.tags.length);
+function updateBadge(){ const n = queue.length + inbox().length; const b = $('#badge'); b.textContent = n; b.hidden = !n; }
+
+/* Tag-Vorschläge zum letzten Wort nach dem Komma */
+function tagSuggest(inp, box){
   const parts = () => inp.value.split(',');
   const show = () => {
     const ps = parts(), cur = ps.at(-1).trim().toLowerCase(), done = new Set(ps.slice(0, -1).map(x => x.trim().toLowerCase()));
@@ -364,7 +356,59 @@ $('#queue').addEventListener('click', async e => {
   inp.addEventListener('keydown', e => { if((e.key === 'Tab' || e.key === 'Enter') && !box.hidden && parts().at(-1).trim()){ const f = box.querySelector('.chip'); if(f){ e.preventDefault(); pick(f.dataset.t); } } });
   box.addEventListener('pointerdown', e => { const b = e.target.closest('.chip'); if(b){ e.preventDefault(); pick(b.dataset.t); } });
 }
-$('#addform').addEventListener('submit', async e => {
+
+function openCapture(prefill = ''){
+  sheet('Erfassen', `<form class="linkbox" id="addform">
+      <div class="r"><svg class="ico" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+        <input id="addurl" placeholder="Instagram-Link einfügen" aria-label="Instagram-Link" inputmode="url" autocomplete="off" value="${esc(prefill)}">
+        ${navigator.clipboard?.readText ? `<button class="pill pill-dark press" type="button" id="paste" ${prefill ? 'hidden' : ''}>Einsetzen</button>` : ''}
+        <button class="pill pill-white press" type="submit">Merken</button></div>
+      <div class="r tags"><svg class="ico" viewBox="0 0 24 24"><path d="M20 12 12 20l-9-9V4h7z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>
+        <input id="addtags" placeholder="Tags, mit Komma getrennt (optional)" aria-label="Tags" autocomplete="off" autocapitalize="words" enterkeyhint="done"></div>
+      <div class="tsugg" id="tsugg" hidden></div>
+    </form>
+    <div id="qwrap"></div><div id="inwrap"></div>`);
+  drawQueue(); drawInbox();
+  tagSuggest($('#addtags'), $('#tsugg'));
+  $('#addform').onsubmit = submitLinks;
+  $('#addurl').oninput = e => { if($('#paste')) $('#paste').hidden = !!e.target.value; };
+  if($('#paste')) $('#paste').onclick = async () => { try{ const t = await navigator.clipboard.readText(); const u = t.match(/https?:\/\/\S+/)?.[0];
+    if(u){ $('#addurl').value = u; $('#paste').hidden = true; $('#addtags').focus(); } else island('In der Zwischenablage ist kein Link', true); }catch{ island('Kein Zugriff auf die Zwischenablage – bitte von Hand einfügen', true); } };
+  if(prefill) setTimeout(() => $('#addtags')?.focus(), 400);
+}
+function drawInbox(){
+  const w = $('#inwrap'); if(!w) return;
+  const inb = inbox().slice(0, 30), top = tagCounts().slice(0, 10).map(x => x[0]);
+  w.innerHTML = inb.length ? `<div class="label" style="margin:4px 0 8px">Eingang · ${inbox().length} ohne Tags</div><div class="inbox" id="inbox">
+      ${inb.map(v => `<div class="irow" data-v="${esc(v.name)}">${thumb(v.name)}
+        <div><div class="nm">${esc(v.title)}</div><div class="ac">@${esc(v.uploader)}</div>
+          <div class="tagrow">${top.map(t => `<button class="chip press" data-t="${esc(t)}">${esc(t)}</button>`).join('')}<input class="chip-add" placeholder="+ Tag" enterkeyhint="done" aria-label="Neuer Tag"></div></div></div>`).join('')}
+    </div>` : '';
+  $('#inbox')?.addEventListener('click', e => { const b = e.target.closest('.chip'); if(!b) return;
+    const v = V(b.closest('.irow').dataset.v), t = b.dataset.t;
+    const tags = v.tags.includes(t) ? v.tags.filter(x => x !== t) : [...v.tags, t];
+    b.classList.toggle('on', tags.includes(t)); saveMeta(v, {tags}).then(updateBadge).catch(err => island('Nicht gespeichert: ' + err.message, true)); });
+  $('#inbox')?.addEventListener('keydown', e => { if(e.key !== 'Enter' || !e.target.matches('.chip-add') || !e.target.value.trim()) return; e.preventDefault();
+    const inp = e.target, v = V(inp.closest('.irow').dataset.v), t = cleanTags([inp.value])[0];
+    if(!v.tags.includes(t)) saveMeta(v, {tags:[...v.tags, t]}).then(updateBadge);
+    inp.insertAdjacentHTML('beforebegin', `<button class="chip press on" data-t="${esc(t)}">${esc(t)}</button>`); inp.value = ''; });
+}
+function drawQueue(){
+  const w = $('#qwrap'); if(!w) return;
+  w.innerHTML = queue.length ? `<div class="label" style="margin:4px 0 4px">Warteliste · Reel auf dem Mac lädt diese Links</div><div class="queue">` + queue.map((it, i) => `<div class="qrow">
+    <span class="u">${esc(it.url.replace(/^https?:\/\/(www\.)?/, ''))}${it.tags?.length ? ` · ${esc(it.tags.join(', '))}` : ''}${it.detail ? `<br><small style="color:var(--bad)">${esc(it.detail)}</small>` : ''}</span>
+    <span class="st ${it.status === 'fehler' ? 'err' : ''}">${it.status === 'fehler' ? 'Fehler' : it.status === 'lädt' ? 'lädt' : 'wartet auf Mac'}</span>
+    ${it.status === 'fehler' ? `<button class="pill pill-dark press" data-retry="${i}">Nochmal</button>` : ''}<button class="icon-btn press" data-qdel="${i}" aria-label="Aus der Warteliste entfernen">${IC.x}</button></div>`).join('') + '</div>' : '';
+  w.onclick = async e => {
+    const r = e.target.closest('[data-retry]'), d = e.target.closest('[data-qdel]'); if(!r && !d) return;
+    try{
+      if(r){ const item = queue[+r.dataset.retry]; const {file, rev, ...data} = item; data.status = 'wartet'; data.detail = ''; await upload(file, JSON.stringify(data, null, 2)); item.status = 'wartet'; item.detail = ''; }
+      else { const item = queue[+d.dataset.qdel]; await rpc('files/delete_v2', {path:item.file}); queue = queue.filter(x => x !== item); }
+      drawQueue(); updateBadge();
+    }catch(err){ island('Hat nicht geklappt: ' + err.message, true); }
+  };
+}
+async function submitLinks(e){
   e.preventDefault();
   const urls = $('#addurl').value.split(/\s+/).filter(u => /^https?:\/\//.test(u));
   if(!urls.length){ island('Bitte einen Instagram-Link einfügen', true); return; }
@@ -376,9 +420,11 @@ $('#addform').addEventListener('submit', async e => {
       const r = await upload(`/warteliste/${id}.json`, JSON.stringify(item, null, 2));
       queue.unshift({...item, file:r.path_lower, rev:r.rev});
     }
-    $('#addurl').value = ''; $('#addtags').value = ''; $('#tsugg').hidden = true; $('#addurl').blur(); drawS(); island('Gemerkt · lädt, sobald Reel auf dem Mac läuft');
+    $('#addurl').value = ''; $('#addtags').value = ''; $('#tsugg').hidden = true; document.activeElement?.blur(); drawQueue(); updateBadge();
+    island('Gemerkt · lädt, sobald Reel auf dem Mac läuft');
   }catch(err){ island('Nicht gemerkt: ' + err.message, true); }
-});
+}
+$('#addbtn').onclick = () => openCapture();
 
 async function openVideo(name){
   const v = V(name); if(!v) return;
@@ -492,7 +538,7 @@ document.addEventListener('keydown', e => {
   if(e.target.closest('input,textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
   if(e.key === 'Escape'){ if($('#sheet').classList.contains('open')) closeSheet(); return; }
   if(W){ if(e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); ($('#rskip') || $('#wdone') || $('#wfin'))?.click(); } return; }
-  if(e.key === 't'){ openT = null; go('training'); } else if(e.key === 's') go('sammlung');
+  if(e.key === 't'){ openT = null; go('training'); } else if(e.key === 's') go('sammlung'); else if(e.key === 'n'){ e.preventDefault(); openCapture(); }
   else if(e.key === '/' && view === 'sammlung'){ e.preventDefault(); $('#search').focus(); }
 });
 
@@ -505,11 +551,15 @@ document.addEventListener('visibilitychange', () => { if(document.visibilityStat
   const p = new URLSearchParams(location.search);
   if(!APP_KEY){ $('#gate').hidden = false; $('#gateText').textContent = 'Der Dropbox-App-Key fehlt noch in config.js.'; $('#connect').hidden = true; return; }
   try{
-    if(p.get('code')){ await finishLogin(p.get('code')); history.replaceState(null, '', REDIRECT); }
+    if(p.get('code')){ await finishLogin(p.get('code')); history.replaceState(null, '', REDIRECT);
+      try{ const add = sessionStorage.getItem('reel.add'); if(add){ p.set('add', add); sessionStorage.removeItem('reel.add'); } }catch{} }
     else if(p.get('error')){ history.replaceState(null, '', REDIRECT); island('Dropbox-Anmeldung abgebrochen', true); }
   }catch(e){ island(e.message, true); }
   if(!auth){ $('#gate').hidden = false; $('#connect').onclick = login; return; }
+  const addUrl = (p.get('add') || p.get('text') || '').match(/https?:\/\/\S+/)?.[0] || '';
+  if(addUrl) history.replaceState(null, '', REDIRECT);
   $('#app').hidden = false; go('training');
+  if(addUrl) openCapture(addUrl);
   try{ await loadAll(); }
   catch(e){ if(String(e.message).startsWith('Anmeldung fehlgeschlagen')){ logout(); return; } island('Dropbox nicht erreichbar: ' + e.message, true); $('#sync').textContent = 'Offline – zeigt den letzten Stand'; }
 })();
