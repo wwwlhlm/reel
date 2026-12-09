@@ -91,6 +91,17 @@ async function tempLink(name){
   links.set(name, {url:j.link, exp:Date.now() + 3.5 * 3600e3}); return j.link;
 }
 
+/* Ton: einmal stumm geschaltet bleibt stumm, bis du ihn wieder einschaltest */
+let soundOff = ls.get('reel.muted', false);
+function setupVideo(vid, src){
+  vid.muted = soundOff;
+  vid.addEventListener('volumechange', () => { if(vid.dataset.auto) return; soundOff = vid.muted; ls.set('reel.muted', soundOff); });
+  vid.src = src;
+  const p = vid.play?.();
+  // ohne Antippen erlaubt iOS kein Abspielen mit Ton – dann stumm starten, ohne die Einstellung zu ändern
+  if(p) p.catch(() => { if(!vid.muted){ vid.dataset.auto = '1'; vid.muted = true; vid.play().catch(() => {}); setTimeout(() => delete vid.dataset.auto, 0); } });
+}
+
 /* ═══════════ Daten ═══════════ */
 let videos = [], byName = new Map(), indexBuilt = null, files = new Map();
 let queue = [], trainings = [], trRev = null, trDirty = new Set(), trDeleted = new Set();
@@ -362,7 +373,7 @@ async function openVideo(name){
     ${v.caption ? `<details><summary class="label" style="cursor:pointer">Caption</summary><p class="muted" style="white-space:pre-line;margin:8px 0 0">${esc(v.caption)}</p></details>` : ''}
     <button class="pill pill-white big press" id="totr">Zu einem Training hinzufügen</button>
     <button class="pill big press" id="vdel" style="background:none;color:var(--text-3)">Video löschen</button>`);
-  tempLink(name).then(u => { const el = $('#svid'); if(el) el.src = u; }).catch(e => island('Video lässt sich nicht laden: ' + e.message, true));
+  tempLink(name).then(u => { const el = $('#svid'); if(el) setupVideo(el, u); }).catch(e => island('Video lässt sich nicht laden: ' + e.message, true));
   const drawTags = () => {
     $('#vtags').innerHTML = [...new Set([...v.tags, ...all])].map(t => `<button class="chip press ${v.tags.includes(t) ? 'on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('') +
       `<input class="chip-add" id="newtag" placeholder="+ Tag" enterkeyhint="done">`;
@@ -426,8 +437,8 @@ function drawW(){
   const stage = $('#wstage');
   if(keepVid) stage.prepend(keepVid);
   else if(!e.v) stage.insertAdjacentHTML('afterbegin', `<div class="freeex">${esc(e.name || 'Übung')}</div>`);
-  else if(v){ const vid = document.createElement('video'); vid.id = 'wvid'; vid.dataset.v = e.v; Object.assign(vid, {muted:true, loop:true, playsInline:true, autoplay:true, controls:true});
-    vid.poster = thumbs.get(e.v)?.src || ''; stage.prepend(vid); tempLink(e.v).then(u => { vid.src = u; vid.play().catch(() => {}); }).catch(() => {}); }
+  else if(v){ const vid = document.createElement('video'); vid.id = 'wvid'; vid.dataset.v = e.v; Object.assign(vid, {loop:true, playsInline:true, controls:true});
+    vid.poster = thumbs.get(e.v)?.src || ''; stage.prepend(vid); tempLink(e.v).then(u => setupVideo(vid, u)).catch(() => {}); }
   $('#wquit').onclick = () => stopWork(false);
   $('#wskip').onclick = () => { clearInterval(timer); W.i++; W.set = 1; W.rest = 0; W.run = null; drawW(); };
   $('#wdone').onclick = finishSet;
@@ -445,6 +456,18 @@ function finishSet(){
 let actx = null;
 function beep(){ try{ actx = actx || new AudioContext(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 880; g.gain.setValueAtTime(.15, actx.currentTime);
   g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + .35); o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + .35); navigator.vibrate?.(150); }catch{} }
+
+/* iOS-Home-Bildschirm-App: der Viewport ist bis zum ersten Scrollen um die Statusleiste zu kurz.
+   Dock, Blätter und Trainingsmodus richten sich deshalb dort nach der echten Bildschirmhöhe. */
+function fitScreen(){
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  const land = matchMedia('(orientation: landscape)').matches;
+  const sh = land ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+  const on = standalone && Math.abs(sh - innerHeight) <= 140;
+  document.documentElement.classList.toggle('fit', on);
+  if(on){ document.documentElement.style.setProperty('--sh', sh + 'px'); document.documentElement.style.setProperty('--gap', Math.max(0, sh - innerHeight) + 'px'); }
+}
+fitScreen(); addEventListener('resize', fitScreen); addEventListener('orientationchange', () => setTimeout(fitScreen, 300));
 
 /* ═══════════ Start ═══════════ */
 $('#logout').onclick = logout;
