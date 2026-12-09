@@ -19,6 +19,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import uuid
 import webbrowser
 from pathlib import Path
@@ -27,6 +28,9 @@ DEFAULT_LIBRARY = Path.home() / "Sportuebungen"   # Standard-Ablage, in der App 
 PORT = 5055
 URL = f"http://localhost:{PORT}"
 VIDEO_EXT = {".mp4", ".mov", ".webm", ".m4v"}
+QUEUE_DIR = "warteliste"          # Links, die die Web-App gemerkt hat
+INDEX_FILE = "reel-index.json"    # Übersicht für die Web-App
+SPECIAL_DIRS = {QUEUE_DIR}
 
 # Einstellungen und Log liegen unabhängig vom gewählten Ablage-Ordner
 if platform.system() == "Darwin":
@@ -153,7 +157,7 @@ def unique_dest(folder: Path, name: str) -> Path:
 def migrate_folders(root: Path):
     """Frühere Kategorie-Ordner auflösen: Videos von Reel (mit .json daneben)
     wandern in die Ablage, der Ordnername wird zum ersten Tag."""
-    for d in [p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")]:
+    for d in [p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".") and p.name not in SPECIAL_DIRS]:
         for f in list(d.iterdir()):
             if f.suffix.lower() not in VIDEO_EXT or not sidecar(f).exists():
                 continue
@@ -167,6 +171,26 @@ def migrate_folders(root: Path):
         if not rest:
             (d / ".DS_Store").unlink(missing_ok=True)
             d.rmdir()
+
+
+def thumb_of(video: Path) -> Path:
+    return video.with_suffix(".jpg")
+
+
+def make_thumb(video: Path) -> bool:
+    """Vorschaubild (JPG) neben dem Video, für die Web-App."""
+    if not FFMPEG or thumb_of(video).exists():
+        return thumb_of(video).exists()
+    for ss in ("0.8", "0"):
+        try:
+            subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-ss", ss, "-i", str(video), "-frames:v", "1",
+                            "-vf", "scale=480:-2", "-q:v", "5", str(thumb_of(video))],
+                           capture_output=True, timeout=60)
+        except Exception as ex:
+            print("Vorschaubild fehlgeschlagen:", video.name, ex)
+        if thumb_of(video).exists():
+            return True
+    return False
 
 
 def title_of(meta: dict, uploader: str) -> str:
@@ -254,6 +278,7 @@ def run_job(job_id: str, url: str, tags: list, note: str):
                 fp = Path(d.get("filepath") or d.get("_filename") or "")
                 if not fp.exists():
                     continue
+                make_thumb(fp)
                 write_meta(fp, {
                     "url": url,
                     "uploader": handle_of(e) or handle_of(info),
@@ -269,22 +294,17 @@ def run_job(job_id: str, url: str, tags: list, note: str):
             raise RuntimeError("Kein Video im Beitrag gefunden (nur Bilder?).")
         label = ", ".join(tags) if tags else "ohne Tags"
         update(status="fertig", detail=f"{saved} Video{'s' if saved > 1 else ''} gespeichert – {label}")
+        return "fertig", ""
     except Exception as ex:
         msg = str(ex).splitlines()[0][:220].replace("ERROR: ", "")
         if "login" in msg.lower() or "cookie" in msg.lower():
             msg += " – Tipp: unten bei «Login über Browser» deinen Browser wählen."
         update(status="fehler", detail=msg)
+        return "fehler", msg
 
 
 # ---------------------------------------------------------------------- API
-@app.get("/api/library")
-def api_library():
-    root = lib()
-    with lib_lock:
-        migrate_folders(root)
-        if not backfill["running"] and not backfill["done"]:
-            backfill["running"] = True
-            threading.Thread(target=backfill_handles, args=(root,), daemon=True).start()
+def scan_library(root: Path):
     videos, counts, accounts = [], {}, {}
     for f in root.iterdir():
         if f.suffix.lower() not in VIDEO_EXT or f.name.startswith("."):
@@ -307,11 +327,48 @@ def api_library():
             "added": m.get("added", ""),
             "duration": m.get("duration"),
             "tags": tags,
+            "thumb": thumb_of(f).name if thumb_of(f).exists() else "",
             "mtime": f.stat().st_mtime,
         })
     videos.sort(key=lambda v: v["mtime"], reverse=True)
     tags = sorted(counts.items(), key=lambda x: (-x[1], x[0].lower()))
     accs = sorted(accounts.items(), key=lambda x: (-x[1], x[0].lower()))
+    return videos, tags, accs
+
+
+def write_index(root: Path, videos: list):
+    """reel-index.json für die Web-App – nur schreiben, wenn sich etwas geändert hat."""
+    keep = ("name", "title", "uploader", "uploader_name", "url", "caption", "note", "added", "duration", "tags", "thumb")
+    items = [{k: v[k] for k in keep} for v in videos]
+    path = root / INDEX_FILE
+    try:
+        if json.loads(path.read_text("utf-8")).get("videos") == items:
+            return
+    except Exception:
+        pass
+    data = {"version": 1, "built": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "videos": items}
+    tmp = root / (".tmp-" + INDEX_FILE)
+    tmp.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+    os.replace(tmp, path)
+
+
+def refresh_library(root: Path):
+    with lib_lock:
+        migrate_folders(root)
+        if not backfill["running"] and not backfill["done"]:
+            backfill["running"] = True
+            threading.Thread(target=backfill_handles, args=(root,), daemon=True).start()
+        videos, tags, accs = scan_library(root)
+        try:
+            write_index(root, videos)
+        except Exception as ex:
+            print("Index schreiben fehlgeschlagen:", ex)
+    return videos, tags, accs
+
+
+@app.get("/api/library")
+def api_library():
+    videos, tags, accs = refresh_library(lib())
     return jsonify(videos=videos, tags=tags, accounts=accs, backfilling=backfill["running"])
 
 
@@ -368,10 +425,11 @@ def api_delete():
     video = resolve(request.get_json(force=True)["name"])
     if video.suffix.lower() not in VIDEO_EXT or not video.is_file():
         abort(400)
-    side = sidecar(video)
+    side, th = sidecar(video), thumb_of(video)
     trash(video)
-    if side.exists():
-        trash(side)
+    for extra in (side, th):
+        if extra.exists():
+            trash(extra)
     return jsonify(ok=True)
 
 
@@ -403,13 +461,78 @@ def api_settings():
 
 @app.post("/api/choose-folder")
 def api_choose_folder():
+    old = lib()
     path = choose_folder()
-    if path:
+    movable = 0
+    if path and Path(path).resolve() != old.resolve():
         s = load_settings()
         s["library"] = path
+        s["previous_library"] = str(old)
         save_settings(s)
         backfill["done"] = False
-    return jsonify(library=str(lib()), changed=bool(path))
+        movable = sum(1 for f in old.iterdir() if f.suffix.lower() in VIDEO_EXT)
+    return jsonify(library=str(lib()), changed=bool(path), movable=movable, previous=str(old))
+
+
+@app.post("/api/move-library")
+def api_move_library():
+    """Videos samt .json und .jpg aus dem vorherigen Ordner in den aktuellen verschieben."""
+    s = load_settings()
+    old, new = Path(s.get("previous_library") or ""), lib()
+    if not old.is_dir() or old.resolve() == new.resolve():
+        abort(400)
+    moved = 0
+    with lib_lock:
+        for f in list(old.iterdir()):
+            if f.suffix.lower() not in VIDEO_EXT:
+                continue
+            dest = unique_dest(new, f.name)
+            shutil.move(str(f), dest)
+            for src, dst in ((sidecar(f), sidecar(dest)), (thumb_of(f), thumb_of(dest))):
+                if src.exists():
+                    shutil.move(str(src), dst)
+            moved += 1
+    return jsonify(moved=moved)
+
+
+def process_queue(root: Path):
+    """Links aus der Warteliste der Web-App laden. Erfolgreiche Einträge werden
+    gelöscht, fehlgeschlagene bekommen status «fehler» und bleiben stehen."""
+    qdir = root / QUEUE_DIR
+    if not qdir.is_dir():
+        return
+    for f in sorted(qdir.glob("*.json")):
+        try:
+            item = json.loads(f.read_text("utf-8"))
+        except Exception:
+            continue
+        if item.get("status") not in (None, "", "wartet") or not str(item.get("url", "")).startswith("http"):
+            continue
+        item.update(status="lädt", detail="")
+        f.write_text(json.dumps(item, ensure_ascii=False, indent=2), "utf-8")
+        jid = uuid.uuid4().hex[:8]
+        with jobs_lock:
+            jobs[jid] = {"id": jid, "url": item["url"], "status": "wartet", "detail": "", "source": "web"}
+        status, detail = run_job(jid, item["url"], clean_tags(item.get("tags")), str(item.get("note", "")))
+        if status == "fertig":
+            f.unlink(missing_ok=True)
+        else:
+            item.update(status="fehler", detail=detail)
+            f.write_text(json.dumps(item, ensure_ascii=False, indent=2), "utf-8")
+
+
+def background_loop():
+    while True:
+        try:
+            root = lib()
+            process_queue(root)
+            for f in root.iterdir():
+                if f.suffix.lower() in VIDEO_EXT and not thumb_of(f).exists():
+                    make_thumb(f)
+            refresh_library(root)
+        except Exception as ex:
+            print("Hintergrund:", ex)
+        time.sleep(20)
 
 
 @app.post("/api/quit")
@@ -744,8 +867,17 @@ $('#choose').onclick=async()=>{
   const r=await (await post('/api/choose-folder',{})).json();
   $('#choose').textContent='Ordner wählen …';
   $('#libpath').textContent=short(r.library);
-  if(r.changed){active=[];load()}
+  if(r.changed){active=[];acc=null;load();
+    if(r.movable>0)moveOffer(r.movable,short(r.previous))}
 };
+function moveOffer(n,from){
+  const d=toast('',false,true);
+  d.innerHTML=`${n} Video${n>1?'s':''} liegen noch in ${esc(from)}. <button class="link" style="color:inherit;margin-left:6px">Hierher verschieben</button> <button class="link" style="color:inherit;margin-left:6px">Nein</button>`;
+  const [yes,no]=d.querySelectorAll('button');
+  no.onclick=()=>d.remove();
+  yes.onclick=async()=>{yes.textContent='Verschiebt …';const r=await post('/api/move-library',{});d.remove();
+    if(r.ok){const j=await r.json();toast(`${j.moved} Videos verschoben`);load()}else toast('Verschieben hat nicht geklappt.',true)};
+}
 $('#quit').onclick=async()=>{await post('/api/quit',{});document.body.innerHTML='<p class="bye">Reel ist beendet. Du kannst diesen Tab schliessen.</p>'};
 
 // Alte Meldungen aus dieser Sitzung nicht erneut anzeigen
@@ -758,4 +890,5 @@ load();
 if __name__ == "__main__":
     print(f"{datetime.datetime.now():%Y-%m-%d %H:%M} Reel läuft: {URL} – Ordner: {lib()}, ffmpeg: {FFMPEG}")
     threading.Timer(1.0, lambda: webbrowser.open(URL)).start()
+    threading.Thread(target=background_loop, daemon=True).start()
     app.run(host="127.0.0.1", port=PORT, debug=False, use_reloader=False)

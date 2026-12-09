@@ -1,0 +1,445 @@
+/* Reel Web – Training und Sammlung, Daten in der Dropbox (App-Ordner).
+   Die Mac-App lädt Videos, schreibt Vorschaubilder (.jpg), Infos (.json) und reel-index.json.
+   Diese Seite liest das, bearbeitet Tags/Notizen, merkt Links in /warteliste und speichert Trainings in trainings.json. */
+{
+const APP_KEY = window.REEL_APP_KEY || '';
+const REDIRECT = location.origin + location.pathname;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ls = { get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch{ return d; } },
+             set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch{} }, del(k){ try{ localStorage.removeItem(k); }catch{} } };
+const IC = {
+  back:'<svg class="ico" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
+  x:'<svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  play:'<svg class="ico" viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><path d="M7 4.5v15l12-7.5z"/></svg>',
+  film:'<svg class="ico" viewBox="0 0 24 24" style="width:30%;height:30%;color:var(--text-3)"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 9.5v5l4-2.5z"/></svg>',
+};
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
+function ago(iso){
+  if(!iso) return '';
+  const days = Math.round((new Date(today()+'T12:00') - new Date(iso.slice(0,10)+'T12:00')) / 864e5);
+  return days <= 0 ? 'heute' : days === 1 ? 'gestern' : days < 14 ? `vor ${days} Tagen` : days < 60 ? `vor ${Math.round(days/7)} Wochen` : `vor ${Math.round(days/30)} Monaten`;
+}
+let islT;
+function island(t, err){ $('#islandText').textContent = t; $('#island .dot').style.background = err ? 'var(--bad)' : 'var(--good)';
+  $('#island').classList.add('show'); clearTimeout(islT); islT = setTimeout(() => $('#island').classList.remove('show'), err ? 4500 : 1900); }
+
+/* ═══════════ Dropbox ═══════════ */
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const headerJson = o => JSON.stringify(o).replace(/[\u007f-￿]/g, c => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4));
+let auth = ls.get('reel.auth', null);
+
+async function login(){
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  try{ sessionStorage.setItem('reel.verifier', verifier); }catch{}
+  const p = new URLSearchParams({client_id:APP_KEY, response_type:'code', code_challenge:challenge, code_challenge_method:'S256', token_access_type:'offline', redirect_uri:REDIRECT});
+  location.href = 'https://www.dropbox.com/oauth2/authorize?' + p;
+}
+async function tokenRequest(params){
+  const r = await fetch('https://api.dropboxapi.com/oauth2/token', {method:'POST', body:new URLSearchParams({client_id:APP_KEY, ...params})});
+  if(!r.ok) throw new Error('Anmeldung fehlgeschlagen (' + r.status + ')');
+  return r.json();
+}
+async function finishLogin(code){
+  let verifier = ''; try{ verifier = sessionStorage.getItem('reel.verifier') || ''; }catch{}
+  const j = await tokenRequest({grant_type:'authorization_code', code, code_verifier:verifier, redirect_uri:REDIRECT});
+  auth = {refresh:j.refresh_token, access:j.access_token, exp:Date.now() + (j.expires_in - 60) * 1000};
+  ls.set('reel.auth', auth);
+}
+async function token(force){
+  if(!auth) throw new Error('nicht angemeldet');
+  if(force || !auth.access || Date.now() > auth.exp){
+    const j = await tokenRequest({grant_type:'refresh_token', refresh_token:auth.refresh});
+    auth = {...auth, access:j.access_token, exp:Date.now() + (j.expires_in - 60) * 1000}; ls.set('reel.auth', auth);
+  }
+  return auth.access;
+}
+function logout(){ auth = null; ls.del('reel.auth'); ls.del('reel.cache'); location.reload(); }
+
+class DbxError extends Error { constructor(status, body){ super(body?.error_summary || 'Dropbox ' + status); this.status = status; this.body = body; } }
+async function call(url, opts, retry = true){
+  const r = await fetch(url, {...opts, headers:{Authorization:'Bearer ' + await token(), ...opts.headers}});
+  if(r.status === 401 && retry){ await token(true); return call(url, opts, false); }
+  if(r.status === 429 && retry){ await new Promise(res => setTimeout(res, 1500)); return call(url, opts, false); }
+  if(!r.ok){ let b = null; try{ b = await r.json(); }catch{} throw new DbxError(r.status, b); }
+  return r;
+}
+const rpc = async (ep, body) => (await call('https://api.dropboxapi.com/2/' + ep, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})).json();
+async function download(path){
+  const r = await call('https://content.dropboxapi.com/2/files/download', {method:'POST', headers:{'Dropbox-API-Arg':headerJson({path})}});
+  return {text:await r.text(), meta:JSON.parse(r.headers.get('Dropbox-API-Result') || '{}')};
+}
+async function upload(path, text, rev){
+  const r = await call('https://content.dropboxapi.com/2/files/upload', {method:'POST',
+    headers:{'Content-Type':'application/octet-stream', 'Dropbox-API-Arg':headerJson({path, mode:rev ? {'.tag':'update', update:rev} : 'overwrite', autorename:false, mute:true})},
+    body:new TextEncoder().encode(text)});
+  return r.json();
+}
+async function listFolder(path){
+  let out = [], j;
+  try{ j = await rpc('files/list_folder', {path, limit:2000}); }
+  catch(e){ if(e.body?.error_summary?.startsWith('path/not_found')) return []; throw e; }
+  out.push(...j.entries);
+  while(j.has_more){ j = await rpc('files/list_folder/continue', {cursor:j.cursor}); out.push(...j.entries); }
+  return out.filter(e => e['.tag'] === 'file');
+}
+const links = new Map();
+async function tempLink(name){
+  const c = links.get(name); if(c && c.exp > Date.now()) return c.url;
+  const j = await rpc('files/get_temporary_link', {path:'/' + name});
+  links.set(name, {url:j.link, exp:Date.now() + 3.5 * 3600e3}); return j.link;
+}
+
+/* ═══════════ Daten ═══════════ */
+let videos = [], byName = new Map(), indexBuilt = null, files = new Map();
+let queue = [], trainings = [], trRev = null, trDirty = new Set(), trDeleted = new Set();
+const thumbs = new Map(Object.entries(ls.get('reel.thumbs', {})));
+const V = name => byName.get(name);
+
+function titleOf(m){
+  for(const l of (m.caption || '').split('\n')){ const t = l.trim(); if(t && !t.startsWith('#')) return t.length > 90 ? t.slice(0, 90) + '…' : t; }
+  return m.uploader ? 'Video von @' + m.uploader : 'Video';
+}
+function cleanTags(tags){
+  const out = [], seen = new Set();
+  (tags || []).forEach(t => { t = String(t).replace(/,/g,' ').split(/\s+/).filter(Boolean).join(' ').slice(0, 40); if(!t) return;
+    t = t[0].toUpperCase() + t.slice(1); if(!seen.has(t.toLowerCase())){ seen.add(t.toLowerCase()); out.push(t); } });
+  return out;
+}
+function setVideos(list){ videos = list; byName = new Map(list.map(v => [v.name, v])); }
+
+async function loadAll(){
+  const cache = ls.get('reel.cache', null);
+  if(cache){ setVideos(cache.videos); trainings = cache.trainings || []; indexBuilt = cache.built; render(); }
+  $('#sync').textContent = 'Lädt …';
+  const [entries, idx, tr, q] = await Promise.all([
+    listFolder(''),
+    download('/reel-index.json').then(r => JSON.parse(r.text)).catch(() => null),
+    download('/trainings.json').catch(e => { if(e.status === 409) return null; throw e; }),
+    loadQueue(),
+  ]);
+  files = new Map(entries.map(e => [e.name, e]));
+  indexBuilt = idx?.built || null;
+  const built = indexBuilt ? Date.parse(indexBuilt) : 0;
+  const list = (idx?.videos || []).filter(v => files.has(v.name)).map(v => ({...v, tags:cleanTags(v.tags)}));
+  // Infos, die nach dem Index geändert wurden (z. B. auf einem anderen Gerät), direkt nachladen
+  const stale = list.filter(v => { const j = files.get(v.name.replace(/\.[^.]+$/, '.json')); return j && Date.parse(j.server_modified) > built + 1000; });
+  await Promise.all(stale.map(async v => { try{ Object.assign(v, metaToVideo(v.name, JSON.parse((await download('/' + v.name.replace(/\.[^.]+$/, '.json'))).text))); }catch{} }));
+  setVideos(list);
+  if(tr){ const d = JSON.parse(tr.text); trainings = d.trainings || []; trRev = tr.meta.rev; } else { trainings = []; trRev = null; }
+  queue = q;
+  ls.set('reel.cache', {videos, trainings, built:indexBuilt});
+  render(); loadThumbs();
+  $('#sync').textContent = indexBuilt ? 'Mac zuletzt ' + ago(indexBuilt) : 'Noch keine Videos vom Mac';
+}
+function metaToVideo(name, m){
+  return {title:titleOf(m), uploader:m.uploader || '', uploader_name:m.uploader_name || '', url:m.url || '', caption:m.caption || '',
+    note:m.note || '', added:m.added || '', duration:m.duration, tags:cleanTags(m.tags)};
+}
+async function loadQueue(){
+  const es = await listFolder('/warteliste');
+  return (await Promise.all(es.map(async e => { try{ return {...JSON.parse((await download(e.path_lower)).text), file:e.path_lower, rev:e.rev}; }catch{ return null; } })))
+    .filter(Boolean).sort((a, b) => (b.added || '').localeCompare(a.added || ''));
+}
+
+/* Vorschaubilder: 25 pro Anfrage, im Browser zwischengespeichert */
+async function loadThumbs(){
+  const need = videos.filter(v => v.thumb && files.has(v.thumb) && thumbs.get(v.name)?.rev !== files.get(v.thumb).rev);
+  for(let i = 0; i < need.length; i += 25){
+    const part = need.slice(i, i + 25);
+    try{
+      const r = await call('https://content.dropboxapi.com/2/files/get_thumbnail_batch', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({entries:part.map(v => ({path:'/' + v.thumb, format:'jpeg', size:'w256h256', mode:'fitone_bestfit'}))})});
+      const j = await r.json();
+      j.entries.forEach((e, k) => { if(e['.tag'] === 'success') thumbs.set(part[k].name, {rev:files.get(part[k].thumb).rev, src:'data:image/jpeg;base64,' + e.thumbnail}); });
+      document.querySelectorAll('[data-th]').forEach(el => { const t = thumbs.get(el.dataset.th); if(t && !el.querySelector('img')) el.insertAdjacentHTML('afterbegin', `<img src="${t.src}" alt="">`); });
+    }catch(e){ console.warn('Vorschaubilder', e); }
+  }
+  const keep = {}; let size = 0;
+  for(const v of videos){ const t = thumbs.get(v.name); if(t && size < 3e6){ keep[v.name] = t; size += t.src.length; } }
+  ls.set('reel.thumbs', keep);
+}
+const thumb = (name, extra = '') => { const t = thumbs.get(name); return `<div class="thumb" data-th="${esc(name)}">${t ? `<img src="${t.src}" alt="">` : IC.film}${extra}</div>`; };
+
+/* Video-Infos speichern (.json neben dem Video) */
+async function saveMeta(v, patch){
+  const path = '/' + v.name.replace(/\.[^.]+$/, '.json');
+  let m = {}; try{ m = JSON.parse((await download(path)).text); }catch{}
+  Object.assign(m, patch); Object.assign(v, patch, patch.tags ? {tags:cleanTags(patch.tags)} : {});
+  await upload(path, JSON.stringify(m, null, 2));
+  ls.set('reel.cache', {videos, trainings, built:indexBuilt});
+}
+
+/* Trainings speichern, bei gleichzeitiger Änderung auf einem anderen Gerät zusammenführen */
+let trT = null, trSaving = null;
+function trChanged(id){ trDirty.add(id); ls.set('reel.cache', {videos, trainings, built:indexBuilt}); clearTimeout(trT); trT = setTimeout(saveTrainings, 900); }
+async function saveTrainings(){
+  if(trSaving) return trSaving.then(saveTrainings);
+  trSaving = (async () => {
+    for(let attempt = 0; attempt < 3; attempt++){
+      try{
+        const r = await upload('/trainings.json', JSON.stringify({version:1, trainings}, null, 1), trRev);
+        trRev = r.rev; trDirty.clear(); trDeleted.clear(); return;
+      }catch(e){
+        if(e.status !== 409) { island('Nicht gespeichert: ' + e.message, true); return; }
+        const remote = await download('/trainings.json').catch(() => null);
+        const mine = new Map(trainings.map(t => [t.id, t]));
+        const merged = (remote ? JSON.parse(remote.text).trainings || [] : []).filter(t => !trDeleted.has(t.id)).map(t => trDirty.has(t.id) && mine.has(t.id) ? mine.get(t.id) : t);
+        trainings.forEach(t => { if(trDirty.has(t.id) && !merged.some(x => x.id === t.id)) merged.push(t); });
+        trainings = merged; trRev = remote?.meta.rev || null;
+      }
+    }
+  })();
+  try{ await trSaving; } finally{ trSaving = null; }
+}
+
+/* ═══════════ Ansichten ═══════════ */
+let view = 'training', openT = null, tagF = null, q = '';
+function go(v){ view = v; $('#v-training').hidden = v !== 'training'; $('#v-sammlung').hidden = v !== 'sammlung';
+  document.querySelectorAll('.dock-item').forEach(b => b.dataset.go === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  render(); scrollTo(0, 0); }
+function render(){ if(!auth) return; view === 'training' ? drawT() : drawS(); }
+$('#dock').addEventListener('click', e => { const b = e.target.closest('[data-go]'); if(!b) return; if(b.dataset.go === 'training') openT = null; go(b.dataset.go); });
+
+function sheet(title, body){
+  $('#sheetContent').innerHTML = `<div class="sh-head"><h2>${esc(title)}</h2><button class="icon-btn press" data-close aria-label="Schliessen">${IC.x}</button></div><div class="sh-body">${body}</div>`;
+  $('#sheet').classList.add('open'); $('#scrim').classList.add('open'); document.body.style.overflow = 'hidden';
+}
+function closeSheet(){ $('#sheet').classList.remove('open'); $('#scrim').classList.remove('open'); document.body.style.overflow = '';
+  const vid = $('#sheet video'); if(vid){ vid.pause(); } }
+$('#scrim').onclick = closeSheet; $('#sheet').addEventListener('click', e => { if(e.target.closest('[data-close]')) closeSheet(); });
+
+/* ─── Training ─── */
+const mins = t => Math.max(1, Math.round(t.ex.reduce((s, e) => s + e.sets * ((e.mode === 'zeit' ? e.val : e.val * 4) + e.rest), 0) / 60));
+const amount = e => e.mode === 'zeit' ? (e.val >= 60 && e.val % 60 === 0 ? `${e.val/60} min` : `${e.val} s`) : `${e.val} Wdh.`;
+const lastOf = t => (t.log || []).at(-1)?.date;
+
+function drawT(){
+  if(!openT){
+    $('#tview').innerHTML = `<header class="head"><div class="t"><div class="sub">${trainings.length ? trainings.length + ' Training' + (trainings.length > 1 ? 's' : '') : 'Noch keine Trainings'}</div><h1>Training</h1></div></header>
+    ${trainings.map((t, i) => `<div class="card tcard" style="animation-delay:${i*40}ms">
+      <div class="top"><button data-open="${t.id}"><div class="nm">${esc(t.name)}</div><div class="muted">${t.ex.length} Übung${t.ex.length === 1 ? '' : 'en'} · etwa ${mins(t)} min</div></button>
+        <button class="pill pill-white press" data-start="${t.id}" ${t.ex.length ? '' : 'disabled style="opacity:.35"'}>${IC.play}Starten</button></div>
+      ${t.ex.length ? `<button class="thumbs" data-open="${t.id}" aria-label="${esc(t.name)} bearbeiten">${t.ex.slice(0, 4).map((e, j) => j === 3 && t.ex.length > 4 ? `<div class="thumb more">+${t.ex.length - 3}</div>` : thumb(e.v)).join('')}</button>` : ''}
+      ${lastOf(t) ? `<div class="last">Zuletzt ${ago(lastOf(t))} · ${(t.log || []).length}× gemacht</div>` : ''}
+    </div>`).join('')}
+    <button class="newt press" id="newt">+ Neues Training</button>`;
+    $('#tview').onclick = e => {
+      const o = e.target.closest('[data-open]'), s = e.target.closest('[data-start]');
+      if(s){ startWork(trainings.find(t => t.id === s.dataset.start)); return; }
+      if(o){ openT = o.dataset.open; drawT(); scrollTo(0, 0); return; }
+      if(e.target.closest('#newt')){ const t = {id:crypto.randomUUID().slice(0, 8), name:'Neues Training', ex:[], log:[]}; trainings.push(t); trChanged(t.id); openT = t.id; drawT(); }
+    };
+    return;
+  }
+  const t = trainings.find(x => x.id === openT); if(!t){ openT = null; return drawT(); }
+  $('#tview').innerHTML = `<button class="s-back press" id="tback">${IC.back}Trainings</button>
+    <div class="head" style="flex-direction:column;align-items:stretch;gap:2px"><div class="sub" style="padding:0 4px">${t.ex.length} Übungen · etwa ${mins(t)} min</div>
+      <input class="tname" id="tname" value="${esc(t.name)}" aria-label="Name des Trainings"></div>
+    ${t.ex.map((e, i) => { const v = V(e.v); return `<div class="card ex" data-i="${i}">
+      ${thumb(e.v)}
+      <div><div class="nm">${v ? esc(v.title) : '<span style="color:var(--bad)">Video fehlt</span>'}</div><div class="ac">${v ? '@' + esc(v.uploader) : esc(e.v)}</div>
+        <div class="steps">
+          <div class="step"><button data-k="sets" data-d="-1" aria-label="Weniger Sätze">−</button><span>${e.sets}<small>Sätze</small></span><button data-k="sets" data-d="1" aria-label="Mehr Sätze">+</button></div>
+          <div class="step"><button data-k="val" data-d="-1" aria-label="Weniger">−</button><span>${e.mode === 'zeit' ? e.val + '<small>s</small>' : e.val + '<small>Wdh.</small>'}</span><button data-k="val" data-d="1" aria-label="Mehr">+</button></div>
+          <div class="unit"><button data-mode="wdh" aria-pressed="${e.mode === 'wdh'}">Wdh.</button><button data-mode="zeit" aria-pressed="${e.mode === 'zeit'}">Zeit</button></div>
+          <div class="step"><button data-k="rest" data-d="-1" aria-label="Kürzere Pause">−</button><span>${e.rest}<small>s Pause</small></span><button data-k="rest" data-d="1" aria-label="Längere Pause">+</button></div>
+        </div></div>
+      <div class="order"><button data-m="-1" aria-label="Nach oben">↑</button><button data-m="1" aria-label="Nach unten">↓</button><button data-m="x" aria-label="Entfernen">✕</button></div>
+    </div>`; }).join('') || '<div class="card empty">Noch keine Übungen.<br>Füg welche aus deiner Sammlung hinzu.</div>'}
+    <button class="newt press" id="addex">+ Übungen aus der Sammlung</button>
+    <button class="newt press" id="tdel" style="border-color:transparent;color:var(--text-3)">Training löschen</button>
+    ${t.ex.length ? `<div class="startbar"><button class="pill pill-white big press" id="start">${IC.play}Training starten</button></div>` : ''}`;
+  $('#tname').oninput = e => { t.name = e.target.value; trChanged(t.id); };
+  $('#tview').onclick = e => {
+    if(e.target.closest('#tback')){ openT = null; drawT(); return; }
+    if(e.target.closest('#start')){ startWork(t); return; }
+    if(e.target.closest('#addex')){ pickExercises(t); return; }
+    if(e.target.closest('#tdel')){ confirmSheet(`«${t.name}» löschen?`, 'Das Training verschwindet auf allen Geräten. Die Videos bleiben.', 'Löschen', () => {
+      trainings = trainings.filter(x => x !== t); trDeleted.add(t.id); trDirty.delete(t.id); clearTimeout(trT); trT = setTimeout(saveTrainings, 100); openT = null; drawT(); }); return; }
+    const row = e.target.closest('.ex'); if(!row) return; const i = +row.dataset.i, ex = t.ex[i];
+    const st = e.target.closest('[data-k]'), md = e.target.closest('[data-mode]'), mv = e.target.closest('[data-m]');
+    if(st){ const k = st.dataset.k, d = +st.dataset.d, step = k === 'sets' ? 1 : k === 'rest' ? 15 : ex.mode === 'zeit' ? 5 : 1; ex[k] = Math.max(k === 'rest' ? 0 : 1, ex[k] + d * step); }
+    else if(md){ if(ex.mode !== md.dataset.mode){ ex.mode = md.dataset.mode; ex.val = ex.mode === 'zeit' ? 30 : 10; } }
+    else if(mv){ if(mv.dataset.m === 'x') t.ex.splice(i, 1); else { const j = i + +mv.dataset.m; if(j < 0 || j >= t.ex.length) return; [t.ex[i], t.ex[j]] = [t.ex[j], t.ex[i]]; } }
+    else return;
+    trChanged(t.id); const y = scrollY; drawT(); scrollTo(0, y);
+  };
+}
+function confirmSheet(title, text, label, fn){
+  sheet(title, `<p class="muted" style="margin:0">${esc(text)}</p><button class="pill big press" id="cyes" style="background:var(--bad);color:#fff">${esc(label)}</button>`);
+  $('#cyes').onclick = () => { closeSheet(); fn(); };
+}
+function pickExercises(t){
+  const sel = new Set(); let pf = null;
+  const tags = tagCounts();
+  const draw = () => { $('#pick').innerHTML = videos.filter(v => !pf || v.tags.includes(pf)).map(v => `<button data-v="${esc(v.name)}" class="${sel.has(v.name) ? 'on' : ''}">${thumb(v.name)}<span>${esc(v.title)}</span></button>`).join(''); };
+  sheet('Übungen wählen', `<div class="chips" id="pchips" style="margin:0 -18px;padding:2px 18px"><button class="chip on" data-t="">Alle</button>${tags.map(([g]) => `<button class="chip" data-t="${esc(g)}">${esc(g)}</button>`).join('')}</div>
+    <div class="pick" id="pick"></div><button class="pill pill-white big press" id="pickok" disabled style="opacity:.35">Hinzufügen</button>`);
+  draw();
+  $('#pchips').onclick = e => { const b = e.target.closest('.chip'); if(!b) return; pf = b.dataset.t || null; $('#pchips').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === b)); draw(); };
+  $('#pick').onclick = e => { const b = e.target.closest('button'); if(!b) return; const n = b.dataset.v; sel.has(n) ? sel.delete(n) : sel.add(n); b.classList.toggle('on', sel.has(n));
+    const ok = $('#pickok'); ok.disabled = !sel.size; ok.style.opacity = sel.size ? '' : '.35'; ok.textContent = sel.size ? `${sel.size} hinzufügen` : 'Hinzufügen'; };
+  $('#pickok').onclick = () => { sel.forEach(v => t.ex.push({v, sets:3, mode:'wdh', val:10, rest:60})); trChanged(t.id); closeSheet(); drawT(); island(`${sel.size} Übung${sel.size > 1 ? 'en' : ''} hinzugefügt`); };
+}
+
+/* ─── Sammlung ─── */
+function tagCounts(){ const n = {}; videos.forEach(v => v.tags.forEach(t => n[t] = (n[t] || 0) + 1)); return Object.entries(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); }
+function drawS(){
+  const tags = tagCounts(); if(tagF && !tags.some(x => x[0] === tagF)) tagF = null;
+  $('#sSub').textContent = `${videos.length} Videos`;
+  $('#chips').innerHTML = `<button class="chip press ${tagF ? '' : 'on'}" data-t="">Alle <span class="c">${videos.length}</span></button>` +
+    tags.map(([t, c]) => `<button class="chip press ${t === tagF ? 'on' : ''}" data-t="${esc(t)}">${esc(t)} <span class="c">${c}</span></button>`).join('');
+  const list = videos.filter(v => (!tagF || v.tags.includes(tagF)) && (!q || [v.title, v.note, v.uploader, v.caption, v.tags.join(' ')].join(' ').toLowerCase().includes(q)));
+  $('#grid').innerHTML = list.map((v, i) => `<button class="vb press" data-v="${esc(v.name)}" style="animation-delay:${Math.min(i, 12) * 25}ms">
+    ${thumb(v.name, v.duration ? `<span class="len">${Math.floor(v.duration / 60)}:${String(Math.round(v.duration % 60)).padStart(2, '0')}</span>` : '')}
+    <div class="m"><span>${esc(v.title)}</span><span class="tg">${esc(v.tags.join(', ') || 'ohne Tags')}</span><span class="a">@${esc(v.uploader)}</span></div></button>`).join('')
+    || `<div class="card empty" style="grid-column:1/-1">${videos.length ? 'Nichts gefunden.' : 'Noch keine Videos. Merk dir oben einen Link – Reel auf dem Mac lädt ihn.'}</div>`;
+  $('#queue').hidden = !queue.length;
+  $('#queue').innerHTML = `<div class="label" style="margin-bottom:4px">Warteliste · Reel auf dem Mac lädt diese Links</div>` + queue.map((it, i) => `<div class="qrow">
+    <span class="u">${esc(it.url.replace(/^https?:\/\/(www\.)?/, ''))}${it.tags?.length ? ` · ${esc(it.tags.join(', '))}` : ''}${it.detail ? `<br><small style="color:var(--bad)">${esc(it.detail)}</small>` : ''}</span>
+    <span class="st ${it.status === 'fehler' ? 'err' : ''}">${it.status === 'fehler' ? 'Fehler' : it.status === 'lädt' ? 'lädt' : 'wartet auf Mac'}</span>
+    ${it.status === 'fehler' ? `<button class="pill pill-dark press" data-retry="${i}">Nochmal</button>` : ''}<button class="icon-btn press" data-qdel="${i}" aria-label="Aus der Warteliste entfernen">${IC.x}</button></div>`).join('');
+}
+$('#chips').addEventListener('click', e => { const b = e.target.closest('.chip'); if(b){ tagF = b.dataset.t || null; drawS(); } });
+$('#search').addEventListener('input', e => { q = e.target.value.trim().toLowerCase(); drawS(); });
+$('#grid').addEventListener('click', e => { const b = e.target.closest('.vb'); if(b) openVideo(b.dataset.v); });
+$('#queue').addEventListener('click', async e => {
+  const r = e.target.closest('[data-retry]'), d = e.target.closest('[data-qdel]');
+  if(!r && !d) return;
+  try{
+    if(r){ const item = queue[+r.dataset.retry]; const {file, rev, ...data} = item; data.status = 'wartet'; data.detail = ''; await upload(file, JSON.stringify(data, null, 2)); item.status = 'wartet'; item.detail = ''; }
+    else { const item = queue[+d.dataset.qdel]; await rpc('files/delete_v2', {path:item.file}); queue = queue.filter(x => x !== item); }
+    drawS();
+  }catch(err){ island('Hat nicht geklappt: ' + err.message, true); }
+});
+$('#addform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const urls = $('#addurl').value.split(/\s+/).filter(u => /^https?:\/\//.test(u));
+  if(!urls.length){ island('Bitte einen Instagram-Link einfügen', true); return; }
+  const tags = cleanTags($('#addtags').value.split(','));
+  try{
+    for(const url of urls){
+      const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const item = {url, tags, note:'', added:new Date().toISOString(), status:'wartet'};
+      const r = await upload(`/warteliste/${id}.json`, JSON.stringify(item, null, 2));
+      queue.unshift({...item, file:r.path_lower, rev:r.rev});
+    }
+    $('#addurl').value = ''; $('#addtags').value = ''; $('#addurl').blur(); drawS(); island('Gemerkt · lädt, sobald Reel auf dem Mac läuft');
+  }catch(err){ island('Nicht gemerkt: ' + err.message, true); }
+});
+
+async function openVideo(name){
+  const v = V(name); if(!v) return;
+  const all = tagCounts().map(x => x[0]);
+  sheet(v.title, `<video id="svid" controls playsinline loop preload="metadata" poster="${thumbs.get(name)?.src || ''}"></video>
+    <dl class="kv"><dt>Account</dt><dd>@${esc(v.uploader)}${v.uploader_name ? ` <span class="muted">${esc(v.uploader_name)}</span>` : ''}</dd>
+      ${v.url ? `<dt>Original</dt><dd><a href="${esc(v.url)}" target="_blank" rel="noopener" style="color:var(--text)">Auf Instagram öffnen ↗</a></dd>` : ''}
+      ${v.added ? `<dt>Hinzugefügt</dt><dd>${esc(v.added)}</dd>` : ''}</dl>
+    <div><div class="label" style="margin-bottom:8px">Tags</div><div class="tagrow" id="vtags"></div></div>
+    <div><div class="label" style="margin-bottom:8px">Notiz</div><textarea class="note" id="vnote" placeholder="z. B. 3 × 12, langsam ablassen">${esc(v.note)}</textarea></div>
+    ${v.caption ? `<details><summary class="label" style="cursor:pointer">Caption</summary><p class="muted" style="white-space:pre-line;margin:8px 0 0">${esc(v.caption)}</p></details>` : ''}
+    <button class="pill pill-white big press" id="totr">Zu einem Training hinzufügen</button>
+    <button class="pill big press" id="vdel" style="background:none;color:var(--text-3)">Video löschen</button>`);
+  tempLink(name).then(u => { const el = $('#svid'); if(el) el.src = u; }).catch(e => island('Video lässt sich nicht laden: ' + e.message, true));
+  const drawTags = () => {
+    $('#vtags').innerHTML = [...new Set([...v.tags, ...all])].map(t => `<button class="chip press ${v.tags.includes(t) ? 'on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('') +
+      `<input class="chip-add" id="newtag" placeholder="+ Tag" enterkeyhint="done">`;
+    $('#newtag').onkeydown = ev => { if(ev.key === 'Enter' && ev.target.value.trim()){ ev.preventDefault(); setTags([...v.tags, ev.target.value]); } };
+  };
+  const setTags = async tags => { const tg = cleanTags(tags); try{ await saveMeta(v, {tags:tg}); drawTags(); }catch(e){ island('Nicht gespeichert: ' + e.message, true); } };
+  drawTags();
+  $('#vtags').onclick = e => { const b = e.target.closest('.chip'); if(!b) return; const t = b.dataset.t; setTags(v.tags.includes(t) ? v.tags.filter(x => x !== t) : [...v.tags, t]); };
+  $('#vnote').onchange = e => saveMeta(v, {note:e.target.value}).then(() => island('Notiz gespeichert')).catch(err => island('Nicht gespeichert: ' + err.message, true));
+  $('#totr').onclick = () => {
+    sheet('Zu welchem Training?', trainings.map(t => `<button class="opt press" data-t="${t.id}"><div><strong>${esc(t.name)}</strong><span>${t.ex.length} Übungen</span></div></button>`).join('') +
+      `<button class="newt press" data-t="neu">+ Neues Training</button>`);
+    $('#sheetContent .sh-body').onclick = e => { const b = e.target.closest('[data-t]'); if(!b) return;
+      let t = trainings.find(x => x.id === b.dataset.t);
+      if(!t){ t = {id:crypto.randomUUID().slice(0, 8), name:'Neues Training', ex:[], log:[]}; trainings.push(t); }
+      t.ex.push({v:name, sets:3, mode:'wdh', val:10, rest:60}); trChanged(t.id); closeSheet(); island(`Zu «${t.name}» hinzugefügt`); };
+  };
+  $('#vdel').onclick = () => confirmSheet('Video löschen?', 'Video, Vorschaubild und Infos verschwinden aus der Dropbox. Du findest sie danach noch einige Zeit unter «Gelöschte Dateien» auf dropbox.com.', 'Löschen', async () => {
+    try{
+      const base = name.replace(/\.[^.]+$/, '');
+      await rpc('files/delete_batch', {entries:[name, base + '.json', base + '.jpg'].filter(n => files.has(n)).map(n => ({path:'/' + n}))});
+      setVideos(videos.filter(x => x.name !== name)); drawS(); island('Gelöscht');
+    }catch(e){ island('Löschen hat nicht geklappt: ' + e.message, true); }
+  });
+}
+
+/* ─── Trainingsmodus ─── */
+let W = null, timer = null, wake = null;
+async function startWork(t){
+  if(!t || !t.ex.length) return;
+  W = {t, i:0, set:1, rest:0, run:null, start:Date.now()}; $('#work').hidden = false; document.body.style.overflow = 'hidden';
+  try{ wake = await navigator.wakeLock?.request('screen'); }catch{}
+  drawW(); t.ex.slice(0, 3).forEach(e => tempLink(e.v).catch(() => {}));
+}
+function stopWork(save){
+  clearInterval(timer);
+  if(save){ W.t.log = [...(W.t.log || []), {date:today(), min:Math.max(1, Math.round((Date.now() - W.start) / 60000))}]; trChanged(W.t.id); island(`«${W.t.name}» eingetragen`); }
+  W = null; $('#work').hidden = true; document.body.style.overflow = ''; try{ wake?.release(); }catch{} wake = null; drawT();
+}
+function drawW(){
+  const t = W.t;
+  if(W.i >= t.ex.length){
+    const m = Math.max(1, Math.round((Date.now() - W.start) / 60000)), sets = t.ex.reduce((s, e) => s + e.sets, 0);
+    $('#work').innerHTML = `<div class="done"><span class="muted">${esc(t.name)}</span><div class="n">Geschafft</div><span class="muted">${sets} Sätze · ${m} min</span>
+      <button class="pill pill-white press" id="wfin" style="margin-top:14px;height:48px;padding:0 24px">Eintragen und fertig</button>
+      <button class="pill pill-dark press" id="wnolog">Ohne Eintrag schliessen</button></div>`;
+    $('#wfin').onclick = () => stopWork(true); $('#wnolog').onclick = () => stopWork(false); return;
+  }
+  const e = t.ex[W.i], v = V(e.v);
+  const next = W.set < e.sets ? `Danach Satz ${W.set + 1}` : t.ex[W.i + 1] ? `Danach ${V(t.ex[W.i + 1].v)?.title || 'nächste Übung'}` : 'Danach fertig';
+  const keepVid = $('#wvid')?.dataset.v === e.v ? $('#wvid') : null;
+  $('#work').innerHTML = `<div class="wbar"><button class="icon-btn press" id="wquit" aria-label="Training beenden">${IC.x}</button>
+      <div class="mid">Übung ${W.i + 1} von ${t.ex.length}</div><button class="pill pill-dark press" id="wskip">Überspringen</button></div>
+    <div class="prog">${t.ex.map((x, j) => `<i class="${j < W.i ? 'd' : j === W.i ? 'c' : ''}"></i>`).join('')}</div>
+    <div class="wstage" id="wstage">
+      ${W.rest > 0 ? `<div class="rest"><span class="label">Pause</span><span class="n" id="rn">${W.rest}</span><button class="pill pill-dark press" id="rskip" style="margin-top:10px">Weiter</button></div>` : ''}</div>
+    <div class="wpanel"><div class="nm">${v ? esc(v.title) : 'Video fehlt'}${v?.note ? ` · ${esc(v.note)}` : ''}</div>
+      <div class="big"><span id="amt">${W.run != null ? W.run + ' s' : amount(e)}</span><small>Satz ${W.set} von ${e.sets}</small></div>
+      <div class="row">${e.mode === 'zeit' && W.run == null ? `<button class="pill pill-dark press" id="wtime">Timer starten</button>` : ''}<button class="pill pill-white press" id="wdone">Satz erledigt</button></div>
+      <div class="next">${esc(next)}</div></div>`;
+  const stage = $('#wstage');
+  if(keepVid) stage.prepend(keepVid);
+  else if(v){ const vid = document.createElement('video'); vid.id = 'wvid'; vid.dataset.v = e.v; Object.assign(vid, {muted:true, loop:true, playsInline:true, autoplay:true, controls:true});
+    vid.poster = thumbs.get(e.v)?.src || ''; stage.prepend(vid); tempLink(e.v).then(u => { vid.src = u; vid.play().catch(() => {}); }).catch(() => {}); }
+  $('#wquit').onclick = () => stopWork(false);
+  $('#wskip').onclick = () => { clearInterval(timer); W.i++; W.set = 1; W.rest = 0; W.run = null; drawW(); };
+  $('#wdone').onclick = finishSet;
+  if($('#rskip')) $('#rskip').onclick = () => { clearInterval(timer); W.rest = 0; drawW(); };
+  if($('#wtime')) $('#wtime').onclick = () => { W.run = e.val; drawW(); clearInterval(timer);
+    timer = setInterval(() => { W.run--; const a = $('#amt'); if(a) a.textContent = W.run + ' s'; if(W.run <= 0){ clearInterval(timer); beep(); finishSet(); } }, 1000); };
+}
+function finishSet(){
+  clearInterval(timer); const e = W.t.ex[W.i]; W.run = null;
+  if(W.set < e.sets) W.set++; else { W.i++; W.set = 1; if(W.t.ex[W.i]) tempLink(W.t.ex[W.i].v).catch(() => {}); }
+  if(e.rest > 0 && W.i < W.t.ex.length){ W.rest = e.rest; drawW();
+    timer = setInterval(() => { W.rest--; const r = $('#rn'); if(r) r.textContent = W.rest; if(W.rest <= 0){ clearInterval(timer); beep(); drawW(); } }, 1000); }
+  else { W.rest = 0; drawW(); }
+}
+let actx = null;
+function beep(){ try{ actx = actx || new AudioContext(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 880; g.gain.setValueAtTime(.15, actx.currentTime);
+  g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + .35); o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + .35); navigator.vibrate?.(150); }catch{} }
+
+/* ═══════════ Start ═══════════ */
+$('#logout').onclick = logout;
+$('#reload').onclick = () => loadAll().then(() => island('Aktualisiert')).catch(e => island(e.message, true));
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible' && auth && !W) loadAll().catch(() => {}); else if(trDirty.size) saveTrainings(); });
+
+(async () => {
+  const p = new URLSearchParams(location.search);
+  if(!APP_KEY){ $('#gate').hidden = false; $('#gateText').textContent = 'Der Dropbox-App-Key fehlt noch in config.js.'; $('#connect').hidden = true; return; }
+  try{
+    if(p.get('code')){ await finishLogin(p.get('code')); history.replaceState(null, '', REDIRECT); }
+    else if(p.get('error')){ history.replaceState(null, '', REDIRECT); island('Dropbox-Anmeldung abgebrochen', true); }
+  }catch(e){ island(e.message, true); }
+  if(!auth){ $('#gate').hidden = false; $('#connect').onclick = login; return; }
+  $('#app').hidden = false; go('training');
+  try{ await loadAll(); }
+  catch(e){ if(String(e.message).startsWith('Anmeldung fehlgeschlagen')){ logout(); return; } island('Dropbox nicht erreichbar: ' + e.message, true); $('#sync').textContent = 'Offline – zeigt den letzten Stand'; }
+})();
+}

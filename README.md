@@ -24,6 +24,17 @@ Alle Videos liegen in einem Ordner, zuerst `~/Sportuebungen`. Unten auf der Seit
 
 Ordner aus früheren Versionen (eine Kategorie pro Ordner) werden beim Start automatisch aufgelöst: Die Videos wandern in den Hauptordner, der Ordnername wird zum Tag.
 
+## Web-App (Handy) und Dropbox
+
+Unter **https://wwwlhlm.github.io/reel/** gibt es Reel auch fürs Handy: Trainings zusammenstellen und durchführen, die Sammlung durchsehen, Tags und Notizen ändern und Links merken. Die Daten liegen in der Dropbox im App-Ordner `Apps/sport-app`.
+
+- In der Mac-App unten **«Ordner wählen …»** → `Dropbox/Apps/sport-app`. Reel bietet an, die bisherigen Videos mitzunehmen.
+- Die Mac-App schreibt neben jedes Video ein Vorschaubild (`.jpg`) und hält `reel-index.json` aktuell.
+- Links, die du auf dem Handy merkst, landen in `warteliste/`. Läuft Reel auf dem Mac, lädt es sie innerhalb von etwa 20 Sekunden.
+- Trainings stehen in `trainings.json`.
+
+Die Web-App liegt im Ordner `web/` und wird bei jeder Änderung über `.github/workflows/pages.yml` veröffentlicht.
+
 ## Wenn ein Download scheitert
 
 - **Login-Fehler:** Unten auf der Seite bei «Login über Browser» den Browser wählen, in dem du bei Instagram eingeloggt bist. Bei Safari braucht Reel dafür unter Systemeinstellungen → Datenschutz & Sicherheit → Festplattenvollzugriff die Berechtigung.
