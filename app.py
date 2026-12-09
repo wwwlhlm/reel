@@ -30,7 +30,8 @@ URL = f"http://localhost:{PORT}"
 VIDEO_EXT = {".mp4", ".mov", ".webm", ".m4v"}
 QUEUE_DIR = "warteliste"          # Links, die die Web-App gemerkt hat
 INDEX_FILE = "reel-index.json"    # Übersicht für die Web-App
-SPECIAL_DIRS = {QUEUE_DIR}
+VIDEO_DIR = "videos"             # Videos, Vorschaubilder und Infos liegen hier
+SPECIAL_DIRS = {QUEUE_DIR, VIDEO_DIR}
 
 # Einstellungen und Log liegen unabhängig vom gewählten Ablage-Ordner
 if platform.system() == "Darwin":
@@ -93,6 +94,23 @@ def lib() -> Path:
     return p
 
 
+def vdir(root: Path = None) -> Path:
+    """Unterordner mit den Videos."""
+    p = (root or lib()) / VIDEO_DIR
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def move_video(f: Path, dest_dir: Path) -> Path:
+    """Video samt .json und .jpg verschieben."""
+    dest = unique_dest(dest_dir, f.name)
+    shutil.move(str(f), dest)
+    for src, dst in ((sidecar(f), sidecar(dest)), (thumb_of(f), thumb_of(dest))):
+        if src.exists():
+            shutil.move(str(src), dst)
+    return dest
+
+
 def choose_folder():
     """Öffnet den normalen Mac-Dialog «Ordner wählen». Gibt Pfad oder None zurück."""
     if platform.system() != "Darwin":
@@ -110,7 +128,7 @@ def choose_folder():
 # ------------------------------------------------------------ Dateien & Tags
 def resolve(name: str) -> Path:
     """Dateiname aus der Oberfläche -> Pfad, nur innerhalb der Ablage."""
-    root = lib().resolve()
+    root = vdir().resolve()
     p = (root / name).resolve()
     if p.parent != root:
         abort(400)
@@ -155,17 +173,19 @@ def unique_dest(folder: Path, name: str) -> Path:
 
 
 def migrate_folders(root: Path):
-    """Frühere Kategorie-Ordner auflösen: Videos von Reel (mit .json daneben)
-    wandern in die Ablage, der Ordnername wird zum ersten Tag."""
+    """Aufräumen: Videos direkt im Hauptordner wandern nach videos/. Frühere
+    Kategorie-Ordner werden aufgelöst, der Ordnername wird zum ersten Tag."""
+    target = vdir(root)
+    for f in list(root.iterdir()):
+        if f.is_file() and f.suffix.lower() in VIDEO_EXT and not f.name.startswith("."):
+            move_video(f, target)
     for d in [p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".") and p.name not in SPECIAL_DIRS]:
         for f in list(d.iterdir()):
             if f.suffix.lower() not in VIDEO_EXT or not sidecar(f).exists():
                 continue
             meta = read_meta(f)
             meta["tags"] = clean_tags(meta.get("tags") or [d.name])
-            dest = unique_dest(root, f.name)
-            shutil.move(str(f), dest)
-            sidecar(f).unlink(missing_ok=True)
+            dest = move_video(f, target)
             write_meta(dest, meta)
         rest = [p for p in d.iterdir() if p.name != ".DS_Store"]
         if not rest:
@@ -229,7 +249,7 @@ def backfill_handles(root: Path):
     """Für ältere Videos, bei denen nur die Account-Nummer gespeichert ist,
     den Handle einmalig bei Instagram nachschlagen (ohne neuen Download)."""
     try:
-        todo = [f for f in root.iterdir() if f.suffix.lower() in VIDEO_EXT
+        todo = [f for f in vdir(root).iterdir() if f.suffix.lower() in VIDEO_EXT
                 and str(read_meta(f).get("uploader", "")).isdigit() and read_meta(f).get("url")]
         if todo:
             with yt_dlp.YoutubeDL(base_opts()) as ydl:
@@ -254,7 +274,7 @@ def run_job(job_id: str, url: str, tags: list, note: str):
         with jobs_lock:
             jobs[job_id].update(kw)
 
-    target = lib()
+    target = vdir()
     opts = base_opts()
     opts.update({
         # «channel» ist bei Instagram der Handle, «uploader_id» nur eine Nummer
@@ -306,7 +326,7 @@ def run_job(job_id: str, url: str, tags: list, note: str):
 # ---------------------------------------------------------------------- API
 def scan_library(root: Path):
     videos, counts, accounts = [], {}, {}
-    for f in root.iterdir():
+    for f in vdir(root).iterdir():
         if f.suffix.lower() not in VIDEO_EXT or f.name.startswith("."):
             continue
         m = read_meta(f)
@@ -470,7 +490,7 @@ def api_choose_folder():
         s["previous_library"] = str(old)
         save_settings(s)
         backfill["done"] = False
-        movable = sum(1 for f in old.iterdir() if f.suffix.lower() in VIDEO_EXT)
+        movable = sum(1 for d in (old, old / VIDEO_DIR) if d.is_dir() for f in d.iterdir() if f.suffix.lower() in VIDEO_EXT)
     return jsonify(library=str(lib()), changed=bool(path), movable=movable, previous=str(old))
 
 
@@ -483,15 +503,13 @@ def api_move_library():
         abort(400)
     moved = 0
     with lib_lock:
-        for f in list(old.iterdir()):
-            if f.suffix.lower() not in VIDEO_EXT:
+        for d in (old, old / VIDEO_DIR):
+            if not d.is_dir():
                 continue
-            dest = unique_dest(new, f.name)
-            shutil.move(str(f), dest)
-            for src, dst in ((sidecar(f), sidecar(dest)), (thumb_of(f), thumb_of(dest))):
-                if src.exists():
-                    shutil.move(str(src), dst)
-            moved += 1
+            for f in list(d.iterdir()):
+                if f.suffix.lower() in VIDEO_EXT:
+                    move_video(f, vdir(new))
+                    moved += 1
     return jsonify(moved=moved)
 
 
@@ -526,7 +544,7 @@ def background_loop():
         try:
             root = lib()
             process_queue(root)
-            for f in root.iterdir():
+            for f in vdir(root).iterdir():
                 if f.suffix.lower() in VIDEO_EXT and not thumb_of(f).exists():
                     make_thumb(f)
             refresh_library(root)

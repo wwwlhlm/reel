@@ -87,7 +87,7 @@ async function listFolder(path){
 const links = new Map();
 async function tempLink(name){
   const c = links.get(name); if(c && c.exp > Date.now()) return c.url;
-  const j = await rpc('files/get_temporary_link', {path:'/' + name});
+  const j = await rpc('files/get_temporary_link', {path:'/videos/' + name});
   links.set(name, {url:j.link, exp:Date.now() + 3.5 * 3600e3}); return j.link;
 }
 
@@ -113,21 +113,21 @@ async function loadAll(){
   const cache = ls.get('reel.cache', null);
   if(cache){ setVideos(cache.videos); trainings = cache.trainings || []; indexBuilt = cache.built; render(); }
   $('#sync').textContent = 'Lädt …';
-  const [entries, idx, tr, q] = await Promise.all([
-    listFolder(''),
+  const [rootEntries, entries, idx, tr, q] = await Promise.all([
+    listFolder(''), listFolder('/videos'),
     download('/reel-index.json').then(r => JSON.parse(r.text)).catch(() => null),
     download('/trainings.json').catch(e => { if(e.status === 409) return null; throw e; }),
     loadQueue(),
   ]);
-  if(!entries.length){ // leerer App-Ordner: eine Datei anlegen, damit der Ordner in der Dropbox sichtbar wird
-    try{ await upload('/LIESMICH.txt', 'Dieser Ordner gehört zu Reel.\nWähle ihn in der Mac-App unter «Ordner wählen …» als Ablage aus.\n'); }catch{} }
+  if(!rootEntries.length){ // leerer App-Ordner: eine Datei anlegen, damit der Ordner in der Dropbox sichtbar wird
+    try{ await upload('/LIESMICH.txt', 'Dieser Ordner gehört zu Reel.\nWähle ihn in der Mac-App unter «Ordner wählen …» als Ablage aus.\nDie Videos liegen im Unterordner «videos», Trainings in trainings.json.\n'); }catch{} }
   files = new Map(entries.map(e => [e.name, e]));
   indexBuilt = idx?.built || null;
   const built = indexBuilt ? Date.parse(indexBuilt) : 0;
   const list = (idx?.videos || []).filter(v => files.has(v.name)).map(v => ({...v, tags:cleanTags(v.tags)}));
   // Infos, die nach dem Index geändert wurden (z. B. auf einem anderen Gerät), direkt nachladen
   const stale = list.filter(v => { const j = files.get(v.name.replace(/\.[^.]+$/, '.json')); return j && Date.parse(j.server_modified) > built + 1000; });
-  await Promise.all(stale.map(async v => { try{ Object.assign(v, metaToVideo(v.name, JSON.parse((await download('/' + v.name.replace(/\.[^.]+$/, '.json'))).text))); }catch{} }));
+  await Promise.all(stale.map(async v => { try{ Object.assign(v, metaToVideo(v.name, JSON.parse((await download('/videos/' + v.name.replace(/\.[^.]+$/, '.json'))).text))); }catch{} }));
   setVideos(list);
   if(tr){ const d = JSON.parse(tr.text); trainings = d.trainings || []; trRev = tr.meta.rev; } else { trainings = []; trRev = null; }
   queue = q;
@@ -152,7 +152,7 @@ async function loadThumbs(){
     const part = need.slice(i, i + 25);
     try{
       const r = await call('https://content.dropboxapi.com/2/files/get_thumbnail_batch', {method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({entries:part.map(v => ({path:'/' + v.thumb, format:'jpeg', size:'w256h256', mode:'fitone_bestfit'}))})});
+        body:JSON.stringify({entries:part.map(v => ({path:'/videos/' + v.thumb, format:'jpeg', size:'w256h256', mode:'fitone_bestfit'}))})});
       const j = await r.json();
       j.entries.forEach((e, k) => { if(e['.tag'] === 'success') thumbs.set(part[k].name, {rev:files.get(part[k].thumb).rev, src:'data:image/jpeg;base64,' + e.thumbnail}); });
       document.querySelectorAll('[data-th]').forEach(el => { const t = thumbs.get(el.dataset.th); if(t && !el.querySelector('img')) el.insertAdjacentHTML('afterbegin', `<img src="${t.src}" alt="">`); });
@@ -166,7 +166,7 @@ const thumb = (name, extra = '') => { const t = thumbs.get(name); return `<div c
 
 /* Video-Infos speichern (.json neben dem Video) */
 async function saveMeta(v, patch){
-  const path = '/' + v.name.replace(/\.[^.]+$/, '.json');
+  const path = '/videos/' + v.name.replace(/\.[^.]+$/, '.json');
   let m = {}; try{ m = JSON.parse((await download(path)).text); }catch{}
   Object.assign(m, patch); Object.assign(v, patch, patch.tags ? {tags:cleanTags(patch.tags)} : {});
   await upload(path, JSON.stringify(m, null, 2));
@@ -383,7 +383,7 @@ async function openVideo(name){
   $('#vdel').onclick = () => confirmSheet('Video löschen?', 'Video, Vorschaubild und Infos verschwinden aus der Dropbox. Du findest sie danach noch einige Zeit unter «Gelöschte Dateien» auf dropbox.com.', 'Löschen', async () => {
     try{
       const base = name.replace(/\.[^.]+$/, '');
-      await rpc('files/delete_batch', {entries:[name, base + '.json', base + '.jpg'].filter(n => files.has(n)).map(n => ({path:'/' + n}))});
+      await rpc('files/delete_batch', {entries:[name, base + '.json', base + '.jpg'].filter(n => files.has(n)).map(n => ({path:'/videos/' + n}))});
       setVideos(videos.filter(x => x.name !== name)); drawS(); island('Gelöscht');
     }catch(e){ island('Löschen hat nicht geklappt: ' + e.message, true); }
   });

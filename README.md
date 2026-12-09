@@ -29,7 +29,7 @@ Ordner aus früheren Versionen (eine Kategorie pro Ordner) werden beim Start aut
 Unter **https://wwwlhlm.github.io/reel/** gibt es Reel auch fürs Handy: Trainings zusammenstellen und durchführen, die Sammlung durchsehen, Tags und Notizen ändern und Links merken. Die Daten liegen in der Dropbox im App-Ordner `Apps/sport-app`.
 
 - In der Mac-App unten **«Ordner wählen …»** → `Dropbox/Apps/sport-app`. Reel bietet an, die bisherigen Videos mitzunehmen.
-- Die Mac-App schreibt neben jedes Video ein Vorschaubild (`.jpg`) und hält `reel-index.json` aktuell.
+- Videos, Vorschaubilder (`.jpg`) und Infos (`.json`) liegen im Unterordner `videos/`. Die Mac-App hält `reel-index.json` aktuell. Videos, die du von Hand in den Hauptordner legst, verschiebt sie selbst nach `videos/`.
 - Links, die du auf dem Handy merkst, landen in `warteliste/`. Läuft Reel auf dem Mac, lädt es sie innerhalb von etwa 20 Sekunden.
 - Trainings stehen in `trainings.json`.
 
