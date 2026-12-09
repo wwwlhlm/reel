@@ -213,6 +213,8 @@ $('#scrim').onclick = closeSheet; $('#sheet').addEventListener('click', e => { i
 /* ─── Training ─── */
 const mins = t => Math.max(1, Math.round(t.ex.reduce((s, e) => s + e.sets * ((e.mode === 'zeit' ? e.val : e.val * 4) + e.rest), 0) / 60));
 const amount = e => e.mode === 'zeit' ? (e.val >= 60 && e.val % 60 === 0 ? `${e.val/60} min` : `${e.val} s`) : `${e.val} Wdh.`;
+const exTitle = e => e.v ? (V(e.v)?.title || 'Video fehlt') : (e.name || 'Übung');
+const exThumb = e => e.v ? thumb(e.v) : `<div class="thumb letter">${esc((e.name || 'Ü').trim().charAt(0).toUpperCase())}</div>`;
 const lastOf = t => (t.log || []).at(-1)?.date;
 
 function drawT(){
@@ -221,7 +223,7 @@ function drawT(){
     ${trainings.map((t, i) => `<div class="card tcard" style="animation-delay:${i*40}ms">
       <div class="top"><button data-open="${t.id}"><div class="nm">${esc(t.name)}</div><div class="muted">${t.ex.length} Übung${t.ex.length === 1 ? '' : 'en'} · etwa ${mins(t)} min</div></button>
         <button class="pill pill-white press" data-start="${t.id}" ${t.ex.length ? '' : 'disabled style="opacity:.35"'}>${IC.play}Starten</button></div>
-      ${t.ex.length ? `<button class="thumbs" data-open="${t.id}" aria-label="${esc(t.name)} bearbeiten">${t.ex.slice(0, 4).map((e, j) => j === 3 && t.ex.length > 4 ? `<div class="thumb more">+${t.ex.length - 3}</div>` : thumb(e.v)).join('')}</button>` : ''}
+      ${t.ex.length ? `<button class="thumbs" data-open="${t.id}" aria-label="${esc(t.name)} bearbeiten">${t.ex.slice(0, 4).map((e, j) => j === 3 && t.ex.length > 4 ? `<div class="thumb more">+${t.ex.length - 3}</div>` : exThumb(e)).join('')}</button>` : ''}
       ${lastOf(t) ? `<div class="last">Zuletzt ${ago(lastOf(t))} · ${(t.log || []).length}× gemacht</div>` : ''}
     </div>`).join('')}
     <button class="newt press" id="newt">+ Neues Training</button>`;
@@ -237,9 +239,10 @@ function drawT(){
   $('#tview').innerHTML = `<button class="s-back press" id="tback">${IC.back}Trainings</button>
     <div class="head" style="flex-direction:column;align-items:stretch;gap:2px"><div class="sub" style="padding:0 4px">${t.ex.length} Übungen · etwa ${mins(t)} min</div>
       <input class="tname" id="tname" value="${esc(t.name)}" aria-label="Name des Trainings"></div>
-    ${t.ex.map((e, i) => { const v = V(e.v); return `<div class="card ex" data-i="${i}">
-      ${thumb(e.v)}
-      <div><div class="nm">${v ? esc(v.title) : '<span style="color:var(--bad)">Video fehlt</span>'}</div><div class="ac">${v ? '@' + esc(v.uploader) : esc(e.v)}</div>
+    ${t.ex.map((e, i) => { const v = e.v ? V(e.v) : null; return `<div class="card ex" data-i="${i}">
+      ${exThumb(e)}
+      <div>${e.v ? `<div class="nm">${v ? esc(v.title) : '<span style="color:var(--bad)">Video fehlt</span>'}</div><div class="ac">${v ? '@' + esc(v.uploader) : esc(e.v)}</div>`
+        : `<input class="exname" data-name="${i}" value="${esc(e.name || '')}" placeholder="Name der Übung" aria-label="Name der Übung"><div class="ac">ohne Video</div>`}
         <div class="steps">
           <div class="step"><button data-k="sets" data-d="-1" aria-label="Weniger Sätze">−</button><span>${e.sets}<small>Sätze</small></span><button data-k="sets" data-d="1" aria-label="Mehr Sätze">+</button></div>
           <div class="step"><button data-k="val" data-d="-1" aria-label="Weniger">−</button><span>${e.mode === 'zeit' ? e.val + '<small>s</small>' : e.val + '<small>Wdh.</small>'}</span><button data-k="val" data-d="1" aria-label="Mehr">+</button></div>
@@ -248,14 +251,16 @@ function drawT(){
         </div></div>
       <div class="order"><button data-m="-1" aria-label="Nach oben">↑</button><button data-m="1" aria-label="Nach unten">↓</button><button data-m="x" aria-label="Entfernen">✕</button></div>
     </div>`; }).join('') || '<div class="card empty">Noch keine Übungen.<br>Füg welche aus deiner Sammlung hinzu.</div>'}
-    <button class="newt press" id="addex">+ Übungen aus der Sammlung</button>
+    <div class="addrow"><button class="newt press" id="addex">+ Aus der Sammlung</button><button class="newt press" id="addfree">+ Ohne Video</button></div>
     <button class="newt press" id="tdel" style="border-color:transparent;color:var(--text-3)">Training löschen</button>
     ${t.ex.length ? `<div class="startbar"><button class="pill pill-white big press" id="start">${IC.play}Training starten</button></div>` : ''}`;
   $('#tname').oninput = e => { t.name = e.target.value; trChanged(t.id); };
+  document.querySelectorAll('.exname').forEach(inp => inp.oninput = e => { t.ex[+e.target.dataset.name].name = e.target.value; trChanged(t.id); });
   $('#tview').onclick = e => {
     if(e.target.closest('#tback')){ openT = null; drawT(); return; }
     if(e.target.closest('#start')){ startWork(t); return; }
     if(e.target.closest('#addex')){ pickExercises(t); return; }
+    if(e.target.closest('#addfree')){ freeExercise(t); return; }
     if(e.target.closest('#tdel')){ confirmSheet(`«${t.name}» löschen?`, 'Das Training verschwindet auf allen Geräten. Die Videos bleiben.', 'Löschen', () => {
       trainings = trainings.filter(x => x !== t); trDeleted.add(t.id); trDirty.delete(t.id); clearTimeout(trT); trT = setTimeout(saveTrainings, 100); openT = null; drawT(); }); return; }
     const row = e.target.closest('.ex'); if(!row) return; const i = +row.dataset.i, ex = t.ex[i];
@@ -267,18 +272,31 @@ function drawT(){
     trChanged(t.id); const y = scrollY; drawT(); scrollTo(0, y);
   };
 }
+function freeExercise(t){
+  sheet('Übung ohne Video', `<input class="note" id="fname" style="min-height:0;height:48px" placeholder="z. B. Liegestütz, Seilspringen" autocomplete="off" enterkeyhint="done">
+    <div class="opts2"><button class="chip on" data-m="wdh">Wiederholungen</button><button class="chip" data-m="zeit">Zeit</button></div>
+    <button class="pill pill-white big press" id="fok">Hinzufügen</button>`);
+  let mode = 'wdh';
+  $('.opts2').onclick = e => { const b = e.target.closest('.chip'); if(!b) return; mode = b.dataset.m; $('.opts2').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === b)); };
+  const add = () => { const name = $('#fname').value.trim(); if(!name){ $('#fname').focus(); return; }
+    t.ex.push({name, sets:3, mode, val:mode === 'zeit' ? 30 : 10, rest:60}); trChanged(t.id); closeSheet(); drawT(); island(`«${name}» hinzugefügt`); };
+  $('#fok').onclick = add; $('#fname').onkeydown = e => { if(e.key === 'Enter'){ e.preventDefault(); add(); } };
+  setTimeout(() => $('#fname')?.focus(), 350);
+}
 function confirmSheet(title, text, label, fn){
   sheet(title, `<p class="muted" style="margin:0">${esc(text)}</p><button class="pill big press" id="cyes" style="background:var(--bad);color:#fff">${esc(label)}</button>`);
   $('#cyes').onclick = () => { closeSheet(); fn(); };
 }
 function pickExercises(t){
-  const sel = new Set(); let pf = null;
+  const sel = new Set(), pf = new Set();
   const tags = tagCounts();
-  const draw = () => { $('#pick').innerHTML = videos.filter(v => !pf || v.tags.includes(pf)).map(v => `<button data-v="${esc(v.name)}" class="${sel.has(v.name) ? 'on' : ''}">${thumb(v.name)}<span>${esc(v.title)}</span></button>`).join(''); };
+ const draw = () => { $('#pempty').hidden = videos.some(v => [...pf].every(g => v.tags.includes(g))); $('#pick').innerHTML = videos.filter(v => [...pf].every(g => v.tags.includes(g))).map(v => `<button data-v="${esc(v.name)}" class="${sel.has(v.name) ? 'on' : ''}">${thumb(v.name)}<span>${esc(v.title)}</span></button>`).join(''); };
   sheet('Übungen wählen', `<div class="chips" id="pchips" style="margin:0 -18px;padding:2px 18px"><button class="chip on" data-t="">Alle</button>${tags.map(([g]) => `<button class="chip" data-t="${esc(g)}">${esc(g)}</button>`).join('')}</div>
-    <div class="pick" id="pick"></div><button class="pill pill-white big press" id="pickok" disabled style="opacity:.35">Hinzufügen</button>`);
+    <div class="pick" id="pick"></div><p class="muted" id="pempty" hidden style="margin:0;text-align:center">Kein Video hat alle gewählten Tags.</p><button class="pill pill-white big press" id="pickok" disabled style="opacity:.35">Hinzufügen</button>`);
   draw();
-  $('#pchips').onclick = e => { const b = e.target.closest('.chip'); if(!b) return; pf = b.dataset.t || null; $('#pchips').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === b)); draw(); };
+  $('#pchips').onclick = e => { const b = e.target.closest('.chip'); if(!b) return; const g = b.dataset.t;
+    if(!g) pf.clear(); else pf.has(g) ? pf.delete(g) : pf.add(g);
+    $('#pchips').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.t ? pf.has(c.dataset.t) : !pf.size)); draw(); };
   $('#pick').onclick = e => { const b = e.target.closest('button'); if(!b) return; const n = b.dataset.v; sel.has(n) ? sel.delete(n) : sel.add(n); b.classList.toggle('on', sel.has(n));
     const ok = $('#pickok'); ok.disabled = !sel.size; ok.style.opacity = sel.size ? '' : '.35'; ok.textContent = sel.size ? `${sel.size} hinzufügen` : 'Hinzufügen'; };
   $('#pickok').onclick = () => { sel.forEach(v => t.ex.push({v, sets:3, mode:'wdh', val:10, rest:60})); trChanged(t.id); closeSheet(); drawT(); island(`${sel.size} Übung${sel.size > 1 ? 'en' : ''} hinzugefügt`); };
@@ -375,7 +393,7 @@ async function startWork(t){
   if(!t || !t.ex.length) return;
   W = {t, i:0, set:1, rest:0, run:null, start:Date.now()}; $('#work').hidden = false; document.body.style.overflow = 'hidden';
   try{ wake = await navigator.wakeLock?.request('screen'); }catch{}
-  drawW(); t.ex.slice(0, 3).forEach(e => tempLink(e.v).catch(() => {}));
+  drawW(); t.ex.slice(0, 3).filter(e => e.v).forEach(e => tempLink(e.v).catch(() => {}));
 }
 function stopWork(save){
   clearInterval(timer);
@@ -391,20 +409,21 @@ function drawW(){
       <button class="pill pill-dark press" id="wnolog">Ohne Eintrag schliessen</button></div>`;
     $('#wfin').onclick = () => stopWork(true); $('#wnolog').onclick = () => stopWork(false); return;
   }
-  const e = t.ex[W.i], v = V(e.v);
-  const next = W.set < e.sets ? `Danach Satz ${W.set + 1}` : t.ex[W.i + 1] ? `Danach ${V(t.ex[W.i + 1].v)?.title || 'nächste Übung'}` : 'Danach fertig';
-  const keepVid = $('#wvid')?.dataset.v === e.v ? $('#wvid') : null;
+  const e = t.ex[W.i], v = e.v ? V(e.v) : null;
+  const next = W.set < e.sets ? `Danach Satz ${W.set + 1}` : t.ex[W.i + 1] ? `Danach ${exTitle(t.ex[W.i + 1])}` : 'Danach fertig';
+  const keepVid = e.v && $('#wvid')?.dataset.v === e.v ? $('#wvid') : null;
   $('#work').innerHTML = `<div class="wbar"><button class="icon-btn press" id="wquit" aria-label="Training beenden">${IC.x}</button>
       <div class="mid">Übung ${W.i + 1} von ${t.ex.length}</div><button class="pill pill-dark press" id="wskip">Überspringen</button></div>
     <div class="prog">${t.ex.map((x, j) => `<i class="${j < W.i ? 'd' : j === W.i ? 'c' : ''}"></i>`).join('')}</div>
     <div class="wstage" id="wstage">
       ${W.rest > 0 ? `<div class="rest"><span class="label">Pause</span><span class="n" id="rn">${W.rest}</span><button class="pill pill-dark press" id="rskip" style="margin-top:10px">Weiter</button></div>` : ''}</div>
-    <div class="wpanel"><div class="nm">${v ? esc(v.title) : 'Video fehlt'}${v?.note ? ` · ${esc(v.note)}` : ''}</div>
+    <div class="wpanel"><div class="nm">${esc(exTitle(e))}${v?.note ? ` · ${esc(v.note)}` : ''}</div>
       <div class="big"><span id="amt">${W.run != null ? W.run + ' s' : amount(e)}</span><small>Satz ${W.set} von ${e.sets}</small></div>
       <div class="row">${e.mode === 'zeit' && W.run == null ? `<button class="pill pill-dark press" id="wtime">Timer starten</button>` : ''}<button class="pill pill-white press" id="wdone">Satz erledigt</button></div>
       <div class="next">${esc(next)}</div></div>`;
   const stage = $('#wstage');
   if(keepVid) stage.prepend(keepVid);
+  else if(!e.v) stage.insertAdjacentHTML('afterbegin', `<div class="freeex">${esc(e.name || 'Übung')}</div>`);
   else if(v){ const vid = document.createElement('video'); vid.id = 'wvid'; vid.dataset.v = e.v; Object.assign(vid, {muted:true, loop:true, playsInline:true, autoplay:true, controls:true});
     vid.poster = thumbs.get(e.v)?.src || ''; stage.prepend(vid); tempLink(e.v).then(u => { vid.src = u; vid.play().catch(() => {}); }).catch(() => {}); }
   $('#wquit').onclick = () => stopWork(false);
@@ -416,7 +435,7 @@ function drawW(){
 }
 function finishSet(){
   clearInterval(timer); const e = W.t.ex[W.i]; W.run = null;
-  if(W.set < e.sets) W.set++; else { W.i++; W.set = 1; if(W.t.ex[W.i]) tempLink(W.t.ex[W.i].v).catch(() => {}); }
+  if(W.set < e.sets) W.set++; else { W.i++; W.set = 1; if(W.t.ex[W.i]?.v) tempLink(W.t.ex[W.i].v).catch(() => {}); }
   if(e.rest > 0 && W.i < W.t.ex.length){ W.rest = e.rest; drawW();
     timer = setInterval(() => { W.rest--; const r = $('#rn'); if(r) r.textContent = W.rest; if(W.rest <= 0){ clearInterval(timer); beep(); drawW(); } }, 1000); }
   else { W.rest = 0; drawW(); }
