@@ -310,15 +310,20 @@ function confirmSheet(title, text, label, fn){
 function pickExercises(t){
   const sel = new Set(), pf = new Set();
   const tags = tagCounts();
- const draw = () => { $('#pempty').hidden = videos.some(v => [...pf].every(g => v.tags.includes(g))); $('#pick').innerHTML = videos.filter(v => [...pf].every(g => v.tags.includes(g))).map(v => `<button data-v="${esc(v.name)}" class="${sel.has(v.name) ? 'on' : ''}">${thumb(v.name)}<span>${esc(v.title)}</span></button>`).join(''); };
-  sheet('Übungen wählen', `<div class="chips" id="pchips" style="margin:0 -18px;padding:2px 18px"><button class="chip on" data-t="">Alle</button>${tags.map(([g]) => `<button class="chip" data-t="${esc(g)}">${esc(g)}</button>`).join('')}</div>
-    <div class="pick" id="pick"></div><p class="muted" id="pempty" hidden style="margin:0;text-align:center">Kein Video hat alle gewählten Tags.</p><button class="pill pill-white big press" id="pickok" disabled style="opacity:.35">Hinzufügen</button>`);
+  let pq = '';
+  const match = v => [...pf].every(g => v.tags.includes(g)) && (!pq || [v.title, v.note, v.uploader, v.caption, v.tags.join(' ')].join(' ').toLowerCase().includes(pq));
+  const draw = () => { const list = videos.filter(match); $('#pempty').hidden = list.length > 0; $('#pick').innerHTML = list.map(v => `<button data-v="${esc(v.name)}" class="${sel.has(v.name) ? 'on' : ''}">${thumb(v.name)}<span>${esc(v.title)}</span></button>`).join(''); };
+  sheet('Übungen wählen', `<div class="pickhead"><input class="searchbox" id="psearch" type="search" placeholder="Suchen" aria-label="Übungen suchen" autocomplete="off">
+    <div class="chips" id="pchips"><button class="chip on" data-t="">Alle</button>${tags.map(([g]) => `<button class="chip" data-t="${esc(g)}">${esc(g)}</button>`).join('')}</div></div>
+    <div class="pick" id="pick"></div><p class="muted" id="pempty" hidden style="margin:0;text-align:center">Nichts gefunden.</p>
+    <div class="pickfoot"><button class="pill pill-white big press" id="pickok" disabled>Hinzufügen</button></div>`);
+  $('#psearch').oninput = e => { pq = e.target.value.trim().toLowerCase(); draw(); };
   draw();
   $('#pchips').onclick = e => { const b = e.target.closest('.chip'); if(!b) return; const g = b.dataset.t;
     if(!g) pf.clear(); else pf.has(g) ? pf.delete(g) : pf.add(g);
     $('#pchips').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.t ? pf.has(c.dataset.t) : !pf.size)); draw(); };
   $('#pick').onclick = e => { const b = e.target.closest('button'); if(!b) return; const n = b.dataset.v; sel.has(n) ? sel.delete(n) : sel.add(n); b.classList.toggle('on', sel.has(n));
-    const ok = $('#pickok'); ok.disabled = !sel.size; ok.style.opacity = sel.size ? '' : '.35'; ok.textContent = sel.size ? `${sel.size} hinzufügen` : 'Hinzufügen'; };
+    const ok = $('#pickok'); ok.disabled = !sel.size; ok.textContent = sel.size ? `${sel.size} hinzufügen` : 'Hinzufügen'; };
   $('#pickok').onclick = () => { sel.forEach(v => t.ex.push({v, sets:3, mode:'wdh', val:10, rest:60})); trChanged(t.id); closeSheet(); drawT(); island(`${sel.size} Übung${sel.size > 1 ? 'en' : ''} hinzugefügt`); };
 }
 
