@@ -145,7 +145,10 @@ async function loadAll(){
   await Promise.all(stale.map(async v => { try{ Object.assign(v, metaToVideo(v.name, JSON.parse((await download('/videos/' + v.name.replace(/\.[^.]+$/, '.json'))).text))); }catch{} }));
   setVideos(list);
   if(tr){ let d = {}; try{ d = tr.text.trim() ? JSON.parse(tr.text) : {}; }catch{ island('trainings.json ist beschädigt – es wird beim nächsten Speichern neu geschrieben', true); }
-    trainings = d.trainings || (tr.text.trim() ? trainings : []); trRev = tr.meta.rev; } else { trainings = []; trRev = null; }
+    trRev = tr.meta.rev;
+    if(d.trainings) trainings = d.trainings;
+    else if(trainings.length){ trainings.forEach(t => trDirty.add(t.id)); setTimeout(saveTrainings, 500); } // leere Datei: Stand vom Gerät neu hochladen
+  } else { trainings = []; trRev = null; }
   queue = q;
   ls.set('reel.cache', {videos, trainings, built:indexBuilt});
   render(); loadThumbs(); if($('#inwrap')){ drawQueue(); drawInbox(); }
