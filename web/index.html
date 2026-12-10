@@ -180,6 +180,12 @@ svg{display:block}
 .opt strong{font-weight:500;display:block}
 .opt span{font-size:13px;color:var(--text-2)}
 .sh-body>*{flex-shrink:0}
+.chip.hint{box-shadow:none;border:1px dashed rgba(253,147,159,.6);background:transparent;color:var(--accent)}
+.chip.hint::before{content:"+";margin-right:-2px}
+.capcard{background:var(--bg);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.capex{font-size:14px}.capex b{font-weight:500}
+.captext{margin:0;font-size:14px;color:var(--text-2);white-space:pre-line}
+.caprow{display:flex;flex-wrap:wrap;gap:6px}.caprow:empty{display:none}
 .pickhead{position:sticky;top:0;z-index:2;background:var(--surface);display:flex;flex-direction:column;gap:10px;padding:0 18px 10px;margin:0 -18px}
 .pickhead .searchbox{background:var(--bg)}
 .pickhead .chips{margin:0 -18px;padding:2px 18px}
@@ -279,6 +285,7 @@ svg{display:block}
 <div class="work" id="work" hidden></div>
 
 <script src="config.js"></script>
+<script src="caption.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

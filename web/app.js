@@ -155,7 +155,7 @@ async function loadAll(){
   $('#sync').textContent = indexBuilt ? 'Mac zuletzt ' + ago(indexBuilt) : 'Noch keine Videos vom Mac';
 }
 function metaToVideo(name, m){
-  return {title:titleOf(m), uploader:m.uploader || '', uploader_name:m.uploader_name || '', url:m.url || '', caption:m.caption || '',
+  return {title:m.title || titleOf(m), index:m.index, uploader:m.uploader || '', uploader_name:m.uploader_name || '', url:m.url || '', caption:m.caption || '',
     note:m.note || '', added:m.added || '', duration:m.duration, tags:cleanTags(m.tags)};
 }
 async function loadQueue(){
@@ -327,8 +327,22 @@ function pickExercises(t){
     $('#pchips').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.t ? pf.has(c.dataset.t) : !pf.size)); draw(); };
   $('#pick').onclick = e => { const b = e.target.closest('button'); if(!b) return; const n = b.dataset.v; sel.has(n) ? sel.delete(n) : sel.add(n); b.classList.toggle('on', sel.has(n));
     const ok = $('#pickok'); ok.disabled = !sel.size; ok.textContent = sel.size ? `${sel.size} hinzufügen` : 'Hinzufügen'; };
-  $('#pickok').onclick = () => { sel.forEach(v => t.ex.push({v, sets:3, mode:'wdh', val:10, rest:60})); trChanged(t.id); closeSheet(); drawT(); island(`${sel.size} Übung${sel.size > 1 ? 'en' : ''} hinzugefügt`); };
+  $('#pickok').onclick = () => { sel.forEach(v => t.ex.push({v, ...presetFor(v)})); trChanged(t.id); closeSheet(); drawT(); island(`${sel.size} Übung${sel.size > 1 ? 'en' : ''} hinzugefügt`); };
 }
+
+/* ─── Infos aus der Caption ─── */
+const capCache = new Map();
+const capOf = v => { if(!v) return Caption.parse(''); const k = v.name + '|' + (v.caption || '').length; if(!capCache.has(k)) capCache.set(k, Caption.parse(v.caption)); return capCache.get(k); };
+function presetFor(name){ const p = capOf(V(name)); return Caption.useful(p) ? Caption.preset(p) : {sets:3, mode:'wdh', val:10, rest:60}; }
+/* Karussell: mehrere Videos aus demselben Post – die Übungsliste gehört der Reihe nach zu ihnen */
+function carouselExercise(v){
+  if(!v?.url) return '';
+  const group = videos.filter(x => x.url === v.url).sort((a, b) => (a.index ?? 99) - (b.index ?? 99) || a.name.localeCompare(b.name));
+  const ex = capOf(v).exercises;
+  if(group.length < 2 || ex.length < group.length) return '';
+  return ex[group.indexOf(v)] || '';
+}
+function tagHintsFor(v){ return Caption.tagHints(capOf(v), tagCounts().map(x => x[0])).filter(t => !v.tags.includes(t)); }
 
 /* ─── Sammlung ─── */
 function tagCounts(){ const n = {}; videos.forEach(v => v.tags.forEach(t => n[t] = (n[t] || 0) + 1)); return Object.entries(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); }
@@ -391,11 +405,11 @@ function openCapture(prefill = ''){
 }
 function drawInbox(){
   const w = $('#inwrap'); if(!w) return;
-  const inb = inbox().slice(0, 30), top = tagCounts().slice(0, 10).map(x => x[0]);
+  const inb = inbox().slice(0, 30), top0 = tagCounts().slice(0, 10).map(x => x[0]);
   w.innerHTML = inb.length ? `<div class="label" style="margin:4px 0 8px">Eingang · ${inbox().length} ohne Tags</div><div class="inbox" id="inbox">
-      ${inb.map(v => `<div class="irow" data-v="${esc(v.name)}">${thumb(v.name)}
-        <div><div class="nm">${esc(v.title)}</div><div class="ac">@${esc(v.uploader)}</div>
-          <div class="tagrow">${top.map(t => `<button class="chip press" data-t="${esc(t)}">${esc(t)}</button>`).join('')}<input class="chip-add" placeholder="+ Tag" enterkeyhint="done" aria-label="Neuer Tag"></div></div></div>`).join('')}
+      ${inb.map(v => { const hints = tagHintsFor(v), top = [...new Set([...hints, ...top0])].slice(0, 10); return `<div class="irow" data-v="${esc(v.name)}">${thumb(v.name)}
+        <div><div class="nm">${esc(carouselExercise(v) || v.title)}</div><div class="ac">@${esc(v.uploader)}</div>
+          <div class="tagrow">${top.map(t => `<button class="chip press ${hints.includes(t) ? 'hint' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('')}<input class="chip-add" placeholder="+ Tag" enterkeyhint="done" aria-label="Neuer Tag"></div></div></div>`; }).join('')}
     </div>` : '';
   $('#inbox')?.addEventListener('click', e => { const b = e.target.closest('.chip'); if(!b) return;
     const v = V(b.closest('.irow').dataset.v), t = b.dataset.t;
@@ -448,26 +462,42 @@ async function openVideo(name){
       ${v.added ? `<dt>Hinzugefügt</dt><dd>${esc(v.added)}</dd>` : ''}</dl>
     <div><div class="label" style="margin-bottom:8px">Tags</div><div class="tagrow" id="vtags"></div></div>
     <div><div class="label" style="margin-bottom:8px">Notiz</div><textarea class="note" id="vnote" placeholder="z. B. 3 × 12, langsam ablassen">${esc(v.note)}</textarea></div>
+    <div id="capbox"></div>
     ${v.caption ? `<details><summary class="label" style="cursor:pointer">Caption</summary><p class="muted" style="white-space:pre-line;margin:8px 0 0">${esc(v.caption)}</p></details>` : ''}
     <button class="pill pill-white big press" id="totr">Zu einem Training hinzufügen</button>
     <button class="pill big press" id="vdel" style="background:none;color:var(--text-3)">Video löschen</button>`);
   tempLink(name).then(u => { const el = $('#svid'); if(el) setupVideo(el, u); }).catch(e => island('Video lässt sich nicht laden: ' + e.message, true));
   const drawTags = () => {
-    $('#vtags').innerHTML = [...new Set([...v.tags, ...all])].map(t => `<button class="chip press ${v.tags.includes(t) ? 'on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('') +
+    const hints = tagHintsFor(v);
+    $('#vtags').innerHTML = [...new Set([...v.tags, ...hints, ...all])].map(t => `<button class="chip press ${v.tags.includes(t) ? 'on' : hints.includes(t) ? 'hint' : ''}" data-t="${esc(t)}" ${hints.includes(t) ? 'title="Vorschlag aus den Hashtags"' : ''}>${esc(t)}</button>`).join('') +
       `<input class="chip-add" id="newtag" placeholder="+ Tag" enterkeyhint="done">`;
     $('#newtag').onkeydown = ev => { if(ev.key === 'Enter' && ev.target.value.trim()){ ev.preventDefault(); setTags([...v.tags, ev.target.value]); } };
   };
   const setTags = async tags => { const tg = cleanTags(tags); try{ await saveMeta(v, {tags:tg}); drawTags(); }catch(e){ island('Nicht gespeichert: ' + e.message, true); } };
   drawTags();
+  const drawCap = () => {
+    const p = capOf(v), ex = carouselExercise(v), note = Caption.noteText(p), box = $('#capbox'); if(!box) return;
+    if(!ex && !note){ box.innerHTML = ''; return; }
+    const noteHas = note && (v.note || '').includes(note);
+    box.innerHTML = `<div class="capcard"><div class="label">Aus der Caption</div>
+      ${ex ? `<div class="capex">Übung in diesem Video: <b>${esc(ex)}</b></div>` : ''}
+      ${note ? `<p class="captext">${esc(note)}</p>` : ''}
+      <div class="caprow">${ex && v.title !== ex ? `<button class="pill pill-dark press" id="captitle">Als Titel übernehmen</button>` : ''}
+        ${note && !noteHas ? `<button class="pill pill-dark press" id="capnote">${v.note ? 'Zur Notiz hinzufügen' : 'Als Notiz übernehmen'}</button>` : ''}</div></div>`;
+    if($('#captitle')) $('#captitle').onclick = () => saveMeta(v, {title:ex}).then(() => { $('#sheetContent h2').textContent = ex; drawCap(); island('Titel übernommen'); }).catch(e => island('Nicht gespeichert: ' + e.message, true));
+    if($('#capnote')) $('#capnote').onclick = () => { const n = v.note ? v.note.trimEnd() + '\n\n' + note : note;
+      saveMeta(v, {note:n}).then(() => { $('#vnote').value = n; drawCap(); island('In die Notiz übernommen'); }).catch(e => island('Nicht gespeichert: ' + e.message, true)); };
+  };
+  drawCap();
   $('#vtags').onclick = e => { const b = e.target.closest('.chip'); if(!b) return; const t = b.dataset.t; setTags(v.tags.includes(t) ? v.tags.filter(x => x !== t) : [...v.tags, t]); };
-  $('#vnote').onchange = e => saveMeta(v, {note:e.target.value}).then(() => island('Notiz gespeichert')).catch(err => island('Nicht gespeichert: ' + err.message, true));
+  $('#vnote').onchange = e => saveMeta(v, {note:e.target.value}).then(() => { island('Notiz gespeichert'); drawCap(); }).catch(err => island('Nicht gespeichert: ' + err.message, true));
   $('#totr').onclick = () => {
     sheet('Zu welchem Training?', trainings.map(t => `<button class="opt press" data-t="${t.id}"><div><strong>${esc(t.name)}</strong><span>${t.ex.length} Übungen</span></div></button>`).join('') +
       `<button class="newt press" data-t="neu">+ Neues Training</button>`);
     $('#sheetContent .sh-body').onclick = e => { const b = e.target.closest('[data-t]'); if(!b) return;
       let t = trainings.find(x => x.id === b.dataset.t);
       if(!t){ t = {id:crypto.randomUUID().slice(0, 8), name:'Neues Training', ex:[], log:[]}; trainings.push(t); }
-      t.ex.push({v:name, sets:3, mode:'wdh', val:10, rest:60}); trChanged(t.id); closeSheet(); island(`Zu «${t.name}» hinzugefügt`); };
+      t.ex.push({v:name, ...presetFor(name)}); trChanged(t.id); closeSheet(); island(`Zu «${t.name}» hinzugefügt`); };
   };
   $('#vdel').onclick = () => confirmSheet('Video löschen?', 'Video, Vorschaubild und Infos verschwinden aus der Dropbox. Du findest sie danach noch einige Zeit unter «Gelöschte Dateien» auf dropbox.com.', 'Löschen', async () => {
     try{

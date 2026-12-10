@@ -214,7 +214,9 @@ def make_thumb(video: Path) -> bool:
 
 
 def title_of(meta: dict, uploader: str) -> str:
-    """Erste Zeile der Caption als Titel, sonst «Video von @account»."""
+    """Eigener Titel, sonst erste Zeile der Caption, sonst «Video von @account»."""
+    if meta.get("title"):
+        return str(meta["title"])[:90]
     for line in (meta.get("caption") or "").splitlines():
         line = line.strip()
         if line and not line.startswith("#"):
@@ -305,6 +307,7 @@ def run_job(job_id: str, url: str, tags: list, note: str):
                     "uploader_name": e.get("uploader") or info.get("uploader") or "",
                     "caption": e.get("description") or info.get("description") or "",
                     "duration": e.get("duration"),
+                    "index": e.get("playlist_index") if len(entries) > 1 else None,
                     "tags": tags,
                     "note": note,
                     "added": datetime.date.today().isoformat(),
@@ -347,6 +350,7 @@ def scan_library(root: Path):
             "added": m.get("added", ""),
             "duration": m.get("duration"),
             "tags": tags,
+            "index": m.get("index"),
             "thumb": thumb_of(f).name if thumb_of(f).exists() else "",
             "mtime": f.stat().st_mtime,
         })
@@ -358,7 +362,7 @@ def scan_library(root: Path):
 
 def write_index(root: Path, videos: list):
     """reel-index.json für die Web-App – nur schreiben, wenn sich etwas geändert hat."""
-    keep = ("name", "title", "uploader", "uploader_name", "url", "caption", "note", "added", "duration", "tags", "thumb")
+    keep = ("name", "title", "uploader", "uploader_name", "url", "caption", "note", "added", "duration", "tags", "thumb", "index")
     items = [{k: v[k] for k in keep} for v in videos]
     path = root / INDEX_FILE
     try:
