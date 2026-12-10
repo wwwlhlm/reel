@@ -582,6 +582,91 @@ def background_loop():
         time.sleep(10)
 
 
+# ------------------------------------------------------------ Selbst-Update
+REPO = "wwwlhlm/reel"
+
+
+def current_version() -> str:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+    try:
+        return (base / "version.txt").read_text().strip()
+    except Exception:
+        return ""
+
+
+def fetch(url: str, timeout=20) -> bytes:
+    import ssl
+    import urllib.request
+    try:
+        import certifi
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        ctx = ssl.create_default_context()
+    req = urllib.request.Request(url, headers={"User-Agent": "Reel", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+        return r.read()
+
+
+def latest_release() -> dict:
+    rel = json.loads(fetch(f"https://api.github.com/repos/{REPO}/releases/latest"))
+    asset = next((a["browser_download_url"] for a in rel.get("assets", []) if a["name"].endswith(".zip")), "")
+    return {"tag": rel.get("tag_name", ""), "asset": asset}
+
+
+def app_bundle():
+    """Pfad zu Reel.app, wenn Reel als App läuft."""
+    if not getattr(sys, "frozen", False):
+        return None
+    p = Path(sys.executable).resolve()
+    for parent in p.parents:
+        if parent.suffix == ".app":
+            return parent
+    return None
+
+
+@app.get("/api/update")
+def api_update_check():
+    cur = current_version()
+    try:
+        rel = latest_release()
+    except Exception as ex:
+        return jsonify(current=cur, error=str(ex)[:200])
+    bundle = app_bundle()
+    return jsonify(current=cur, latest=rel["tag"], newer=bool(cur and rel["tag"] and rel["tag"] > cur and rel["asset"]),
+                   can_install=bool(bundle and os.access(bundle.parent, os.W_OK)))
+
+
+@app.post("/api/update")
+def api_update_install():
+    """Neue Version laden, entpacken, nach dem Beenden austauschen und neu starten.
+    Weil kein Browser beteiligt ist, setzt macOS keine Quarantäne – kein «Trotzdem öffnen»."""
+    import tempfile
+    bundle = app_bundle()
+    if not bundle:
+        return jsonify(error="Reel läuft nicht als App."), 400
+    rel = latest_release()
+    tmp = Path(tempfile.mkdtemp(prefix="reel-update-"))
+    (tmp / "Reel-mac.zip").write_bytes(fetch(rel["asset"], timeout=300))
+    subprocess.run(["ditto", "-x", "-k", str(tmp / "Reel-mac.zip"), str(tmp / "neu")], check=True)
+    new = tmp / "neu" / "Reel.app"
+    if not new.exists():
+        return jsonify(error="Im Download fehlt Reel.app."), 500
+    script = tmp / "update.sh"
+    script.write_text(f"""#!/bin/sh
+while kill -0 {os.getpid()} 2>/dev/null; do sleep 0.3; done
+rm -rf "{bundle}.alt"
+mv "{bundle}" "{bundle}.alt" && mv "{new}" "{bundle}" && rm -rf "{bundle}.alt"
+xattr -dr com.apple.quarantine "{bundle}" 2>/dev/null
+open "{bundle}"
+rm -rf "{tmp}"
+""")
+    script.chmod(0o755)
+    subprocess.Popen(["/bin/sh", str(script)], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print("Update auf", rel["tag"], "– Reel startet neu")
+    threading.Timer(0.5, lambda: os._exit(0)).start()
+    return jsonify(ok=True, tag=rel["tag"])
+
+
 @app.post("/api/queue-delete")
 def api_queue_delete():
     name = Path(request.get_json(force=True)["file"]).name
@@ -684,6 +769,9 @@ pre{font:12px/1.6 ui-monospace,Menlo,monospace;color:var(--text-2);white-space:p
   <header class="head"><div class="t"><div class="sub" id="state">Läuft im Hintergrund</div><h1>Reel auf dem Mac</h1></div>
     <button class="pill dark" id="quit">Beenden</button></header>
 
+  <section class="card" id="upcard" hidden style="flex-direction:row;align-items:center;gap:12px">
+    <span style="flex:1"><b style="font-weight:500">Neue Version verfügbar</b><br><span class="muted" id="uptext"></span></span>
+    <button class="pill white" id="upbtn">Aktualisieren</button></section>
   <a class="pill white big" id="openweb" href="https://wwwlhlm.github.io/reel/" target="_blank" rel="noopener">Sammlung und Trainings öffnen ↗</a>
 
   <section class="card">
@@ -715,6 +803,7 @@ pre{font:12px/1.6 ui-monospace,Menlo,monospace;color:var(--text-2);white-space:p
         <option value="firefox">Firefox</option><option value="edge">Edge</option><option value="brave">Brave</option></select></div>
   </section>
 
+  <p class="muted" id="verline" style="text-align:center;margin:4px 0 0"></p>
   <details class="card" id="logcard"><summary class="label" style="cursor:pointer">Protokoll</summary><pre id="log"></pre></details>
 </main>
 <div class="toasts" id="toasts" aria-live="polite"></div>
@@ -753,7 +842,14 @@ $('#choose').onclick=async()=>{$('#choose').textContent='Dialog ist offen …';
     y.onclick=async()=>{y.textContent='Verschiebt …';const m=await post('/api/move-library',{});d.remove();
       if(m.ok){toast(`${(await m.json()).moved} Videos verschoben`);status()}else toast('Verschieben hat nicht geklappt.',true)}}};
 $('#quit').onclick=async()=>{await post('/api/quit',{});document.body.innerHTML='<p class="bye">Reel ist beendet. Gemerkte Links werden erst wieder geladen, wenn du Reel öffnest.</p>'};
-status();setInterval(status,3000);
+async function checkUpdate(){try{const u=await (await fetch('/api/update')).json();
+  $('#upcard').hidden=!u.newer;$('#uptext').textContent=`${u.latest} · du hast ${u.current||'eine ältere Version'}`+(u.can_install?'':' – bitte von Hand installieren');
+  $('#upbtn').hidden=!u.can_install;$('#verline').textContent=u.current?'Version '+u.current:''}catch{}}
+$('#upbtn').onclick=async()=>{$('#upbtn').textContent='Lädt …';$('#upbtn').disabled=true;
+  const r=await post('/api/update',{});if(!r.ok){toast('Update hat nicht geklappt: '+((await r.json()).error||r.status),true);$('#upbtn').textContent='Aktualisieren';$('#upbtn').disabled=false;return}
+  document.body.innerHTML='<p class="bye">Reel wird aktualisiert und startet gleich neu. Diese Seite lädt sich dann von selbst.</p>';
+  const t=setInterval(async()=>{try{const s=await fetch('/api/status');if(s.ok){clearInterval(t);location.reload()}}catch{}},1500)};
+status();setInterval(status,3000);checkUpdate();setInterval(checkUpdate,6*3600e3);
 }
 </script></body></html>"""
 

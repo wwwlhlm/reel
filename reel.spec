@@ -4,6 +4,9 @@ from PyInstaller.utils.hooks import collect_submodules, collect_data_files
 
 hidden = collect_submodules("yt_dlp")
 datas = collect_data_files("imageio_ffmpeg")  # enthält das ffmpeg-Programm
+import os
+if os.path.exists("version.txt"):
+    datas.append(("version.txt", "."))  # Version für die Update-Prüfung
 
 a = Analysis(
     ["app.py"],

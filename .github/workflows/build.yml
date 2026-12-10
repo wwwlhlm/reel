@@ -26,22 +26,50 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
+      - name: Version festlegen
+        run: |
+          TAG="v$(date +%Y.%m.%d-%H%M)"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "$TAG" > version.txt
+
       - name: App bauen
         run: pyinstaller --noconfirm reel.spec
 
-      # Ganze App neu (ad hoc) signieren – ohne gültige Signatur meldet macOS
-      # «beschädigt» statt «Trotzdem öffnen» anzubieten
+      # Mit eigenem Zertifikat signieren (Secrets MAC_CERT_P12 / MAC_CERT_PASSWORD), damit macOS
+      # Reel nach Updates als dieselbe App erkennt (Festplattenvollzugriff bleibt).
+      # Ohne Zertifikat: ad hoc signieren wie bisher.
       - name: Signieren und prüfen
+        env:
+          P12: ${{ secrets.MAC_CERT_P12 }}
+          P12_PW: ${{ secrets.MAC_CERT_PASSWORD }}
         run: |
           xattr -cr dist/Reel.app
-          codesign --force --deep --sign - --timestamp=none dist/Reel.app
+          if [ -n "$P12" ]; then
+            KC="$RUNNER_TEMP/reel.keychain-db"; KPW=$(openssl rand -hex 12)
+            echo "$P12" | base64 --decode > "$RUNNER_TEMP/c.p12"
+            security create-keychain -p "$KPW" "$KC"
+            security set-keychain-settings -lut 3600 "$KC"
+            security unlock-keychain -p "$KPW" "$KC"
+            security import "$RUNNER_TEMP/c.p12" -k "$KC" -P "$P12_PW" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$KPW" "$KC" >/dev/null
+            security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+            security find-certificate -c "Reel Signing" -p "$KC" > "$RUNNER_TEMP/c.pem"
+            sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/c.pem"
+            ID=$(security find-identity -p codesigning "$KC" | awk '/Reel Signing/{print $2; exit}')
+            echo "Signiere mit $ID"
+            codesign --force --deep --sign "$ID" --timestamp=none dist/Reel.app
+          else
+            echo "::warning::Kein Zertifikat hinterlegt – ad hoc signiert"
+            codesign --force --deep --sign - --timestamp=none dist/Reel.app
+          fi
           codesign --verify --deep --strict --verbose=2 dist/Reel.app
+          codesign -d -r- dist/Reel.app
 
       - name: Kurztest
         run: |
           ./dist/Reel.app/Contents/MacOS/Reel &
           sleep 8
-          curl -sf http://localhost:5055/api/library
+          curl -sf http://localhost:5055/api/status | head -c 300
           curl -sf -X POST http://localhost:5055/api/quit
 
       - name: Zippen
@@ -53,7 +81,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v$(date +%Y.%m.%d-%H%M)"
           YTDLP=$(python -c "import yt_dlp.version as v; print(v.__version__)")
           gh release create "$TAG" dist/Reel-mac.zip \
             --title "Reel $TAG" \
