@@ -518,9 +518,15 @@ queue_state = []   # für die Statusseite: was in der Warteliste liegt und warum
 
 def read_queue_file(f: Path):
     """Eintrag lesen. Ist die Datei leer, zuerst Dropbox bitten, sie herunterzuladen."""
-    text = f.read_text("utf-8") if f.stat().st_size else ""
-    if not text.strip() and shutil.which("fileproviderctl"):
-        subprocess.run(["fileproviderctl", "materialize", str(f)], capture_output=True, timeout=30)
+    # Immer lesen: bei «Nur online»-Dateien löst das Lesen den Download durch Dropbox aus
+    text = f.read_text("utf-8")
+    if not text.strip():
+        fpc = shutil.which("fileproviderctl") or ("/usr/bin/fileproviderctl" if Path("/usr/bin/fileproviderctl").exists() else None)
+        if fpc:
+            r = subprocess.run([fpc, "materialize", str(f)], capture_output=True, text=True, timeout=30)
+            if r.returncode:
+                print("fileproviderctl:", (r.stderr or r.stdout).strip()[:200])
+        time.sleep(1)
         text = f.read_text("utf-8")
     if not text.strip():
         raise ValueError("Datei ist leer – sie ist leer bei Dropbox angekommen oder noch nicht heruntergeladen.")
