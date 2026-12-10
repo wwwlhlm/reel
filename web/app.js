@@ -74,8 +74,11 @@ async function download(path){
 async function upload(path, text, rev){
   const r = await call('https://content.dropboxapi.com/2/files/upload', {method:'POST',
     headers:{'Content-Type':'application/octet-stream', 'Dropbox-API-Arg':headerJson({path, mode:rev ? {'.tag':'update', update:rev} : 'overwrite', autorename:false, mute:true})},
-    body:new TextEncoder().encode(text)});
-  return r.json();
+    body:new Blob([text], {type:'application/octet-stream'})});
+  const meta = await r.json();
+  // Sicherheitsnetz: Dropbox meldet die gespeicherte Grösse zurück
+  if(text.length && meta.size === 0) throw new Error('Datei kam leer bei Dropbox an');
+  return meta;
 }
 async function listFolder(path){
   let out = [], j;
@@ -141,7 +144,8 @@ async function loadAll(){
   const stale = list.filter(v => { const j = files.get(v.name.replace(/\.[^.]+$/, '.json')); return j && Date.parse(j.server_modified) > built + 1000; });
   await Promise.all(stale.map(async v => { try{ Object.assign(v, metaToVideo(v.name, JSON.parse((await download('/videos/' + v.name.replace(/\.[^.]+$/, '.json'))).text))); }catch{} }));
   setVideos(list);
-  if(tr){ const d = JSON.parse(tr.text); trainings = d.trainings || []; trRev = tr.meta.rev; } else { trainings = []; trRev = null; }
+  if(tr){ let d = {}; try{ d = tr.text.trim() ? JSON.parse(tr.text) : {}; }catch{ island('trainings.json ist beschädigt – es wird beim nächsten Speichern neu geschrieben', true); }
+    trainings = d.trainings || (tr.text.trim() ? trainings : []); trRev = tr.meta.rev; } else { trainings = []; trRev = null; }
   queue = q;
   ls.set('reel.cache', {videos, trainings, built:indexBuilt});
   render(); loadThumbs(); if($('#inwrap')){ drawQueue(); drawInbox(); }
@@ -153,7 +157,8 @@ function metaToVideo(name, m){
 }
 async function loadQueue(){
   const es = await listFolder('/warteliste');
-  return (await Promise.all(es.map(async e => { try{ return {...JSON.parse((await download(e.path_lower)).text), file:e.path_lower, rev:e.rev}; }catch{ return null; } })))
+  return (await Promise.all(es.map(async e => { try{ return {...JSON.parse((await download(e.path_lower)).text), file:e.path_lower, rev:e.rev}; }
+    catch{ return {url:e.name, status:'fehler', detail:'Eintrag ist leer oder beschädigt – bitte entfernen und neu merken', file:e.path_lower, rev:e.rev, broken:true}; } })))
     .filter(Boolean).sort((a, b) => (b.added || '').localeCompare(a.added || ''));
 }
 
@@ -402,7 +407,7 @@ function drawQueue(){
   w.onclick = async e => {
     const r = e.target.closest('[data-retry]'), d = e.target.closest('[data-qdel]'); if(!r && !d) return;
     try{
-      if(r){ const item = queue[+r.dataset.retry]; const {file, rev, ...data} = item; data.status = 'wartet'; data.detail = ''; await upload(file, JSON.stringify(data, null, 2)); item.status = 'wartet'; item.detail = ''; }
+      if(r){ const item = queue[+r.dataset.retry]; if(item.broken){ island('Dieser Eintrag ist leer – bitte entfernen und den Link neu merken', true); return; } const {file, rev, broken, ...data} = item; data.status = 'wartet'; data.detail = ''; await upload(file, JSON.stringify(data, null, 2)); item.status = 'wartet'; item.detail = ''; }
       else { const item = queue[+d.dataset.qdel]; await rpc('files/delete_v2', {path:item.file}); queue = queue.filter(x => x !== item); }
       drawQueue(); updateBadge();
     }catch(err){ island('Hat nicht geklappt: ' + err.message, true); }

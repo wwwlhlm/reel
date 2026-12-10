@@ -513,15 +513,41 @@ def api_move_library():
     return jsonify(moved=moved)
 
 
+queue_state = []   # für die Statusseite: was in der Warteliste liegt und warum
+
+
+def read_queue_file(f: Path):
+    """Eintrag lesen. Ist die Datei leer, zuerst Dropbox bitten, sie herunterzuladen."""
+    text = f.read_text("utf-8") if f.stat().st_size else ""
+    if not text.strip() and shutil.which("fileproviderctl"):
+        subprocess.run(["fileproviderctl", "materialize", str(f)], capture_output=True, timeout=30)
+        text = f.read_text("utf-8")
+    if not text.strip():
+        raise ValueError("Datei ist leer – sie ist leer bei Dropbox angekommen oder noch nicht heruntergeladen.")
+    return json.loads(text)
+
+
 def process_queue(root: Path):
     """Links aus der Warteliste der Web-App laden. Erfolgreiche Einträge werden
     gelöscht, fehlgeschlagene bekommen status «fehler» und bleiben stehen."""
+    global queue_state
     qdir = root / QUEUE_DIR
     if not qdir.is_dir():
+        queue_state = []
         return
-    for f in sorted(qdir.glob("*.json")):
+    state = []
+    files = sorted(qdir.glob("*.json"))
+    for f in files:
         try:
-            item = json.loads(f.read_text("utf-8"))
+            item = read_queue_file(f)
+            state.append({"file": f.name, "url": item.get("url", ""), "status": item.get("status") or "wartet", "detail": item.get("detail", "")})
+        except Exception as ex:
+            state.append({"file": f.name, "url": "", "status": "unlesbar", "detail": str(ex)[:200]})
+            print("Warteliste:", f.name, ex)
+    queue_state = state
+    for f in files:
+        try:
+            item = read_queue_file(f)
         except Exception:
             continue
         if item.get("status") not in (None, "", "wartet") or not str(item.get("url", "")).startswith("http"):
@@ -537,6 +563,9 @@ def process_queue(root: Path):
         else:
             item.update(status="fehler", detail=detail)
             f.write_text(json.dumps(item, ensure_ascii=False, indent=2), "utf-8")
+        for q in queue_state:
+            if q["file"] == f.name:
+                q.update(status=status, detail=detail)
 
 
 def background_loop():
@@ -551,6 +580,17 @@ def background_loop():
         except Exception as ex:
             print("Hintergrund:", ex)
         time.sleep(10)
+
+
+@app.post("/api/queue-delete")
+def api_queue_delete():
+    name = Path(request.get_json(force=True)["file"]).name
+    f = lib() / QUEUE_DIR / name
+    if f.suffix == ".json" and f.exists():
+        f.unlink()
+    global queue_state
+    queue_state = [q for q in queue_state if q["file"] != name]
+    return jsonify(ok=True)
 
 
 @app.post("/api/quit")
@@ -568,7 +608,11 @@ def api_status():
     with jobs_lock:
         js = list(jobs.values())[-20:]
     s = load_settings()
-    return jsonify(videos=len(vids), queue=queue, no_thumb=sum(1 for f in vids if not thumb_of(f).exists()),
+    try:
+        log = (APP_DIR / "reel.log").read_text("utf-8", errors="replace").splitlines()[-40:]
+    except Exception:
+        log = []
+    return jsonify(queue_items=queue_state, log=log, videos=len(vids), queue=queue, no_thumb=sum(1 for f in vids if not thumb_of(f).exists()),
                    library=str(root), cookies_browser=s.get("cookies_browser", ""),
                    can_choose=platform.system() == "Darwin", jobs=js)
 
@@ -632,6 +676,8 @@ select{background:var(--bg);border:0;border-radius:10px;padding:8px 10px}
 .toast{background:#000;border-radius:18px;padding:8px 14px;font-size:13px;box-shadow:0 8px 30px rgba(0,0,0,.4);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .toast.err{color:#ffc4c4}
 .toast button{color:var(--accent);font-weight:500}
+pre{font:12px/1.6 ui-monospace,Menlo,monospace;color:var(--text-2);white-space:pre-wrap;overflow-wrap:anywhere;margin:0;max-height:320px;overflow:auto}
+.job .x{color:var(--text-3);font-size:13px}
 .bye{max-width:40ch;margin:30vh auto;text-align:center;color:var(--text-2)}
 </style></head><body>
 <main>
@@ -656,6 +702,11 @@ select{background:var(--bg);border:0;border-radius:10px;padding:8px 10px}
     <div id="jobs"></div>
   </section>
 
+  <section class="card" id="qcard" hidden>
+    <span class="label">Warteliste</span>
+    <div id="qitems"></div>
+  </section>
+
   <section class="card">
     <span class="label">Einstellungen</span>
     <div class="row"><span class="grow"><span class="muted">Ablage</span><br><span id="libpath">…</span></span><button class="pill dark" id="choose">Ordner wählen …</button></div>
@@ -663,6 +714,8 @@ select{background:var(--bg);border:0;border-radius:10px;padding:8px 10px}
       <select id="cookies" aria-label="Login über Browser"><option value="">keiner</option><option value="safari">Safari</option><option value="chrome">Chrome</option>
         <option value="firefox">Firefox</option><option value="edge">Edge</option><option value="brave">Brave</option></select></div>
   </section>
+
+  <details class="card" id="logcard"><summary class="label" style="cursor:pointer">Protokoll</summary><pre id="log"></pre></details>
 </main>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <script>
@@ -678,12 +731,19 @@ async function status(){
     $('#nv').textContent=s.videos;$('#nq').textContent=s.queue;$('#nt').textContent=s.no_thumb;
     $('#libpath').textContent=short(s.library);$('#cookies').value=s.cookies_browser||'';$('#choose').hidden=!s.can_choose;
     $('#jobs').innerHTML=s.jobs.slice().reverse().slice(0,8).map(j=>`<div class="job"><span class="s ${esc(j.status)}">${esc(j.status)}</span><span class="u">${esc(j.url.replace(/^https?:\/\/(www\.)?/,''))}${j.detail?'<br><span class="muted">'+esc(j.detail)+'</span>':''}</span></div>`).join('');
+    $('#qcard').hidden=!s.queue_items.length;
+    const lbl={wartet:'wartet','lädt':'lädt',fertig:'fertig',fehler:'Fehler',unlesbar:'unlesbar'};
+    $('#qitems').innerHTML=s.queue_items.map(q=>`<div class="job"><span class="s ${q.status==='unlesbar'?'fehler':esc(q.status)}">${esc(lbl[q.status]||q.status)}</span>
+      <span class="u">${esc((q.url||q.file).replace(/^https?:\/\/(www\.)?/,''))}${q.detail?'<br><span class="muted">'+esc(q.detail)+'</span>':''}</span>
+      ${q.status==='unlesbar'||q.status==='fehler'?`<button class="x" data-del="${esc(q.file)}">Entfernen</button>`:''}</div>`).join('');
+    if(!$('#logcard').open||!$('#log').textContent)$('#log').textContent=s.log.join('\n')||'Noch keine Einträge.';
   }catch{$('#state').textContent='Nicht erreichbar'}
 }
 $('#addform').onsubmit=async e=>{e.preventDefault();
   const urls=$('#addurl').value.split(/\s+/).filter(u=>/^https?:\/\//.test(u)),tags=$('#addtags').value.split(',');
   if(!urls.length){toast('Bitte einen Instagram-Link einfügen',true);return}
   await post('/api/download',{urls,tags,note:''});$('#addurl').value='';$('#addtags').value='';toast('Wird geladen …');status()};
+$('#qitems').onclick=async e=>{const b=e.target.closest('[data-del]');if(!b)return;await post('/api/queue-delete',{file:b.dataset.del});status()};
 $('#cookies').onchange=e=>{post('/api/settings',{cookies_browser:e.target.value});toast('Gespeichert')};
 $('#choose').onclick=async()=>{$('#choose').textContent='Dialog ist offen …';
   const r=await (await post('/api/choose-folder',{})).json();$('#choose').textContent='Ordner wählen …';status();
