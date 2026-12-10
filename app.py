@@ -654,18 +654,45 @@ def api_update_install():
     bundle = app_bundle()
     if not bundle:
         return jsonify(error="Reel läuft nicht als App."), 400
-    rel = latest_release()
-    tmp = Path(tempfile.mkdtemp(prefix="reel-update-"))
-    (tmp / "Reel-mac.zip").write_bytes(fetch(rel["asset"], timeout=300))
-    subprocess.run(["ditto", "-x", "-k", str(tmp / "Reel-mac.zip"), str(tmp / "neu")], check=True)
-    new = tmp / "neu" / "Reel.app"
-    if not new.exists():
-        return jsonify(error="Im Download fehlt Reel.app."), 500
+    try:
+        rel = latest_release()
+        print("Update: lade", rel["tag"], rel["asset"])
+        tmp = Path(tempfile.mkdtemp(prefix="reel-update-"))
+        (tmp / "Reel-mac.zip").write_bytes(fetch(rel["asset"], timeout=300))
+        print("Update: geladen, entpacke")
+        subprocess.run(["ditto", "-x", "-k", str(tmp / "Reel-mac.zip"), str(tmp / "neu")], check=True, capture_output=True)
+        new = tmp / "neu" / "Reel.app"
+        if not new.exists():
+            raise RuntimeError("Im Download fehlt Reel.app.")
+    except Exception as ex:
+        print("Update fehlgeschlagen:", ex)
+        return jsonify(error=str(ex)[:300]), 500
+    # Prüfen, ob macOS das Ersetzen der App erlaubt (Datenschutz → App-Verwaltung)
+    probe = bundle / "Contents" / ".reel-update-probe"
+    try:
+        probe.write_text("x")
+        probe.unlink()
+    except Exception as ex:
+        print("Update: App darf sich nicht selbst ersetzen:", ex)
+        dl = Path.home() / "Downloads" / f"Reel {rel['tag']}.app"
+        if dl.exists():
+            shutil.rmtree(dl, ignore_errors=True)
+        shutil.move(str(new), dl)
+        subprocess.run(["open", "-R", str(dl)])
+        return jsonify(manual=True, path=str(dl), tag=rel["tag"])
+    log = APP_DIR / "reel.log"
     script = tmp / "update.sh"
     script.write_text(f"""#!/bin/sh
+exec >> "{log}" 2>&1
+echo "Update-Skript: warte auf Ende von Reel"
 while kill -0 {os.getpid()} 2>/dev/null; do sleep 0.3; done
 rm -rf "{bundle}.alt"
-mv "{bundle}" "{bundle}.alt" && mv "{new}" "{bundle}" && rm -rf "{bundle}.alt"
+if mv "{bundle}" "{bundle}.alt" && mv "{new}" "{bundle}"; then
+  rm -rf "{bundle}.alt"; echo "Update-Skript: ersetzt"
+else
+  echo "Update-Skript: Ersetzen fehlgeschlagen, alte Version bleibt"
+  [ -d "{bundle}" ] || mv "{bundle}.alt" "{bundle}"
+fi
 xattr -dr com.apple.quarantine "{bundle}" 2>/dev/null
 open "{bundle}"
 rm -rf "{tmp}"
@@ -673,7 +700,7 @@ rm -rf "{tmp}"
     script.chmod(0o755)
     subprocess.Popen(["/bin/sh", str(script)], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print("Update auf", rel["tag"], "– Reel startet neu")
-    threading.Timer(0.5, lambda: os._exit(0)).start()
+    threading.Timer(1.0, lambda: os._exit(0)).start()
     return jsonify(ok=True, tag=rel["tag"])
 
 
@@ -856,7 +883,10 @@ async function checkUpdate(){try{const u=await (await fetch('/api/update')).json
   $('#upcard').hidden=!u.newer;$('#uptext').textContent=`${u.latest} · du hast ${u.current||'eine ältere Version'}`+(u.can_install?'':' – bitte von Hand installieren');
   $('#upbtn').hidden=!u.can_install;$('#verline').textContent=u.current?'Version '+u.current:''}catch{}}
 $('#upbtn').onclick=async()=>{$('#upbtn').textContent='Lädt …';$('#upbtn').disabled=true;
-  const r=await post('/api/update',{});if(!r.ok){toast('Update hat nicht geklappt: '+((await r.json()).error||r.status),true);$('#upbtn').textContent='Aktualisieren';$('#upbtn').disabled=false;return}
+  const reset=()=>{$('#upbtn').textContent='Aktualisieren';$('#upbtn').disabled=false};
+  let r,j={};try{r=await post('/api/update',{});j=await r.json()}catch(e){toast('Update hat nicht geklappt: '+e.message+' – Details im Protokoll unten',true);reset();return}
+  if(!r.ok){toast('Update hat nicht geklappt: '+(j.error||r.status),true);reset();return}
+  if(j.manual){reset();const d=toast('',false,true);d.innerHTML=`macOS lässt Reel sich nicht selbst ersetzen. Die neue Version liegt in «Downloads» – beende Reel und zieh sie in «Programme». <button>OK</button>`;d.querySelector('button').onclick=()=>d.remove();return}
   document.body.innerHTML='<p class="bye">Reel wird aktualisiert und startet gleich neu. Diese Seite lädt sich dann von selbst.</p>';
   const t=setInterval(async()=>{try{const s=await fetch('/api/status');if(s.ok){clearInterval(t);location.reload()}}catch{}},1500)};
 status();setInterval(status,3000);checkUpdate();setInterval(checkUpdate,6*3600e3);
