@@ -218,7 +218,7 @@ async function saveTrainings(){
 
 /* ═══════════ Ansichten ═══════════ */
 let view = 'training', openT = null, tagF = null, q = '';
-function go(v){ view = v; $('#v-training').hidden = v !== 'training'; $('#v-sammlung').hidden = v !== 'sammlung';
+function go(v){ if(v !== 'sammlung' && selMode){ selMode = false; picked.clear(); document.body.classList.remove('selecting'); } view = v; $('#v-training').hidden = v !== 'training'; $('#v-sammlung').hidden = v !== 'sammlung';
   document.querySelectorAll('.dock-item').forEach(b => b.dataset.go === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   render(); scrollTo(0, 0); }
 function render(){ if(!auth) return; view === 'training' ? drawT() : drawS(); updateBadge(); }
@@ -344,6 +344,20 @@ function carouselExercise(v){
 }
 function tagHintsFor(v){ return Caption.tagHints(capOf(v), tagCounts().map(x => x[0])).filter(t => !v.tags.includes(t)); }
 
+/* Ein oder mehrere Videos zu einem Training hinzufügen – bestehendes oder neues */
+function addToTraining(names, done){
+  sheet(names.length > 1 ? `${names.length} Videos zu welchem Training?` : 'Zu welchem Training?',
+    trainings.map(t => `<button class="opt press" data-t="${t.id}"><div><strong>${esc(t.name)}</strong><span>${t.ex.length} Übungen</span></div></button>`).join('') +
+    `<form class="newtr" id="newtr"><input class="note" id="newtrname" style="min-height:0;height:48px" placeholder="Neues Training, z. B. Kraft A" autocomplete="off" enterkeyhint="done">
+      <button class="pill pill-white press" type="submit" id="newtrok" disabled>Erstellen</button></form>`);
+  const finish = t => { names.forEach(n => t.ex.push({v:n, ...presetFor(n)})); trChanged(t.id); closeSheet();
+    island(`${names.length > 1 ? names.length + ' Videos' : 'Video'} zu «${t.name}» hinzugefügt`); done && done(t); };
+  $('#sheetContent .sh-body').onclick = e => { const b = e.target.closest('[data-t]'); if(b) finish(trainings.find(x => x.id === b.dataset.t)); };
+  $('#newtrname').oninput = e => { $('#newtrok').disabled = !e.target.value.trim(); };
+  $('#newtr').onsubmit = e => { e.preventDefault(); const name = $('#newtrname').value.trim(); if(!name) return;
+    const t = {id:crypto.randomUUID().slice(0, 8), name, ex:[], log:[]}; trainings.push(t); finish(t); };
+}
+
 /* ─── Sammlung ─── */
 function tagCounts(){ const n = {}; videos.forEach(v => v.tags.forEach(t => n[t] = (n[t] || 0) + 1)); return Object.entries(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); }
 function drawS(){
@@ -352,15 +366,29 @@ function drawS(){
   $('#chips').innerHTML = `<button class="chip press ${tagF ? '' : 'on'}" data-t="">Alle <span class="c">${videos.length}</span></button>` +
     tags.map(([t, c]) => `<button class="chip press ${t === tagF ? 'on' : ''}" data-t="${esc(t)}">${esc(t)} <span class="c">${c}</span></button>`).join('');
   const list = videos.filter(v => (!tagF || v.tags.includes(tagF)) && (!q || [v.title, v.note, v.uploader, v.caption, v.tags.join(' ')].join(' ').toLowerCase().includes(q)));
-  $('#grid').innerHTML = list.map((v, i) => `<button class="vb press" data-v="${esc(v.name)}" style="animation-delay:${Math.min(i, 12) * 25}ms">
+  $('#selbtn').textContent = selMode ? 'Fertig' : 'Auswählen';
+  document.body.classList.toggle('selecting', selMode);
+  $('#grid').innerHTML = list.map((v, i) => `<button class="vb press ${picked.has(v.name) ? 'picked' : ''}" data-v="${esc(v.name)}" style="animation-delay:${selMode ? 0 : Math.min(i, 12) * 25}ms">
     ${thumb(v.name, v.duration ? `<span class="len">${Math.floor(v.duration / 60)}:${String(Math.round(v.duration % 60)).padStart(2, '0')}</span>` : '')}
     <div class="m"><span>${esc(v.title)}</span><span class="tg">${esc(v.tags.join(', ') || 'ohne Tags')}</span><span class="a">@${esc(v.uploader)}</span></div></button>`).join('')
     || `<div class="card empty" style="grid-column:1/-1">${videos.length ? 'Nichts gefunden.' : 'Noch keine Videos. Tippe unten auf + und merk dir einen Link – Reel auf dem Mac lädt ihn.'}</div>`;
-  updateBadge();
+  updateBadge(); drawSelBar();
 }
+let selMode = false; const picked = new Set();
+function drawSelBar(){
+  const bar = $('#selbar'); bar.hidden = !selMode || view !== 'sammlung';
+  $('#selcount').textContent = picked.size ? `${picked.size} ausgewählt` : 'Videos antippen';
+  $('#seladd').disabled = !picked.size;
+}
+function setSel(on){ selMode = on; if(!on) picked.clear(); drawS(); }
+$('#selbtn').onclick = () => setSel(!selMode);
+$('#selcancel').onclick = () => setSel(false);
+$('#seladd').onclick = () => addToTraining([...picked], t => { setSel(false); openT = t.id; go('training'); });
 $('#chips').addEventListener('click', e => { const b = e.target.closest('.chip'); if(b){ tagF = b.dataset.t || null; drawS(); } });
 $('#search').addEventListener('input', e => { q = e.target.value.trim().toLowerCase(); drawS(); });
-$('#grid').addEventListener('click', e => { const b = e.target.closest('.vb'); if(b) openVideo(b.dataset.v); });
+$('#grid').addEventListener('click', e => { const b = e.target.closest('.vb'); if(!b) return;
+  if(!selMode){ openVideo(b.dataset.v); return; }
+  const n = b.dataset.v; picked.has(n) ? picked.delete(n) : picked.add(n); b.classList.toggle('picked', picked.has(n)); drawSelBar(); });
 
 /* ─── Erfassen: Link merken, Warteliste, Eingang (Videos ohne Tags) ─── */
 const inbox = () => videos.filter(v => !v.tags.length);
@@ -398,9 +426,11 @@ function openCapture(prefill = ''){
   drawQueue(); drawInbox();
   tagSuggest($('#addtags'), $('#tsugg'));
   $('#addform').onsubmit = submitLinks;
-  $('#addurl').oninput = e => { if($('#paste')) $('#paste').hidden = !!e.target.value; };
+  const syncMerk = () => { const v = $('#addurl').value; if($('#paste')) $('#paste').hidden = !!v.trim();
+    $('#addform button[type=submit]').disabled = !/https?:\/\/\S+/.test(v); };
+  $('#addurl').oninput = syncMerk; syncMerk();
   if($('#paste')) $('#paste').onclick = async () => { try{ const t = await navigator.clipboard.readText(); const u = t.match(/https?:\/\/\S+/)?.[0];
-    if(u){ $('#addurl').value = u; $('#paste').hidden = true; $('#addtags').focus(); } else island('In der Zwischenablage ist kein Link', true); }catch{ island('Kein Zugriff auf die Zwischenablage – bitte von Hand einfügen', true); } };
+    if(u){ $('#addurl').value = u; syncMerk(); $('#addtags').focus(); } else island('In der Zwischenablage ist kein Link', true); }catch{ island('Kein Zugriff auf die Zwischenablage – bitte von Hand einfügen', true); } };
   if(prefill) setTimeout(() => $('#addtags')?.focus(), 400);
 }
 function drawInbox(){
@@ -447,7 +477,7 @@ async function submitLinks(e){
       const r = await upload(`/warteliste/${id}.json`, JSON.stringify(item, null, 2));
       queue.unshift({...item, file:r.path_lower, rev:r.rev});
     }
-    $('#addurl').value = ''; $('#addtags').value = ''; $('#tsugg').hidden = true; document.activeElement?.blur(); drawQueue(); updateBadge();
+    $('#addurl').value = ''; $('#addtags').value = ''; $('#tsugg').hidden = true; $('#addurl').dispatchEvent(new Event('input')); document.activeElement?.blur(); drawQueue(); updateBadge();
     island('Gemerkt · lädt, sobald Reel auf dem Mac läuft');
   }catch(err){ island('Nicht gemerkt: ' + err.message, true); }
 }
@@ -491,14 +521,7 @@ async function openVideo(name){
   drawCap();
   $('#vtags').onclick = e => { const b = e.target.closest('.chip'); if(!b) return; const t = b.dataset.t; setTags(v.tags.includes(t) ? v.tags.filter(x => x !== t) : [...v.tags, t]); };
   $('#vnote').onchange = e => saveMeta(v, {note:e.target.value}).then(() => { island('Notiz gespeichert'); drawCap(); }).catch(err => island('Nicht gespeichert: ' + err.message, true));
-  $('#totr').onclick = () => {
-    sheet('Zu welchem Training?', trainings.map(t => `<button class="opt press" data-t="${t.id}"><div><strong>${esc(t.name)}</strong><span>${t.ex.length} Übungen</span></div></button>`).join('') +
-      `<button class="newt press" data-t="neu">+ Neues Training</button>`);
-    $('#sheetContent .sh-body').onclick = e => { const b = e.target.closest('[data-t]'); if(!b) return;
-      let t = trainings.find(x => x.id === b.dataset.t);
-      if(!t){ t = {id:crypto.randomUUID().slice(0, 8), name:'Neues Training', ex:[], log:[]}; trainings.push(t); }
-      t.ex.push({v:name, ...presetFor(name)}); trChanged(t.id); closeSheet(); island(`Zu «${t.name}» hinzugefügt`); };
-  };
+  $('#totr').onclick = () => addToTraining([name]);
   $('#vdel').onclick = () => confirmSheet('Video löschen?', 'Video, Vorschaubild und Infos verschwinden aus der Dropbox. Du findest sie danach noch einige Zeit unter «Gelöschte Dateien» auf dropbox.com.', 'Löschen', async () => {
     try{
       const base = name.replace(/\.[^.]+$/, '');
