@@ -180,6 +180,16 @@ svg{display:block}
 .opt strong{font-weight:500;display:block}
 .opt span{font-size:13px;color:var(--text-2)}
 .sh-body>*{flex-shrink:0}
+.vb,.thumb,.pick button{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.thumb img{-webkit-user-drag:none;pointer-events:none}
+.peek{position:fixed;inset:0;z-index:96;display:grid;place-items:center;padding:24px;background:rgba(0,0,0,.55);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);opacity:0;transition:opacity .18s;pointer-events:none}
+.peek.on{opacity:1}
+.peekbox{display:flex;flex-direction:column;gap:10px;align-items:center;transform:scale(.92);transition:transform .35s var(--pop);max-width:100%}
+.peek.on .peekbox{transform:none}
+.peekbox video{width:min(78vw,380px);max-height:70vh;aspect-ratio:9/16;object-fit:cover;border-radius:20px;background:#000;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.peekmeta{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;max-width:min(78vw,380px)}
+.peekmeta b{font-weight:500;font-size:15px}
+.peekmeta span{font-size:13px;color:var(--text-2)}
 .vb.picked{box-shadow:inset 0 0 0 2px var(--accent);background:var(--surface-2)}
 .selecting .vb .thumb::after{content:"";position:absolute;top:8px;left:8px;width:22px;height:22px;border-radius:50%;border:2px solid #fff;background:rgba(0,0,0,.35);z-index:1}
 .selecting .vb.picked .thumb::after{background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23111' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E") center/14px no-repeat;border-color:var(--accent)}
@@ -297,6 +307,7 @@ svg{display:block}
 <div class="scrim" id="scrim"></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true"><div class="grab"></div><div id="sheetContent" style="display:flex;flex-direction:column;min-height:0"></div></div>
 <div class="work" id="work" hidden></div>
+<div class="peek" id="peek" hidden aria-hidden="true"></div>
 
 <script src="config.js"></script>
 <script src="caption.js"></script>

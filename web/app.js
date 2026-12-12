@@ -620,6 +620,35 @@ document.addEventListener('keydown', e => {
   else if(e.key === '/' && view === 'sammlung'){ e.preventDefault(); $('#search').focus(); }
 });
 
+/* ─── Vorschau bei langem Drücken (Sammlung, Trainings, Auswahl, Eingang) ─── */
+{
+  let timer = null, start = null, open = false, suppress = false;
+  const target = el => el.closest('.vb')?.dataset.v || el.closest('[data-th]')?.dataset.th || '';
+  const show = name => {
+    const v = V(name); if(!v) return;
+    open = true; suppress = true; navigator.vibrate?.(10);
+    const o = $('#peek'); o.hidden = false;
+    o.innerHTML = `<div class="peekbox"><video id="peekvid" playsinline loop poster="${thumbs.get(name)?.src || ''}"></video>
+      <div class="peekmeta"><b>${esc(v.title)}</b><span>@${esc(v.uploader)}${v.tags.length ? ' · ' + esc(v.tags.join(', ')) : ''}</span></div></div>`;
+    requestAnimationFrame(() => o.classList.add('on'));
+    tempLink(name).then(u => { const el = $('#peekvid'); if(el && open) setupVideo(el, u); }).catch(() => {});
+  };
+  const hide = () => { clearTimeout(timer); timer = null; if(!open) return; open = false;
+    const o = $('#peek'); o.classList.remove('on'); const vid = $('#peekvid'); vid?.pause();
+    setTimeout(() => { if(!open){ o.hidden = true; o.innerHTML = ''; } }, 200); };
+  document.addEventListener('pointerdown', e => {
+    if(e.button > 0 || W) return; const name = target(e.target); if(!name || !V(name)) return;
+    start = {x:e.clientX, y:e.clientY}; clearTimeout(timer);
+    timer = setTimeout(() => show(name), 420);
+  });
+  document.addEventListener('pointermove', e => { if(timer && !open && start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10){ clearTimeout(timer); timer = null; } });
+  ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { if(open) hide(); else { clearTimeout(timer); timer = null; } }));
+  addEventListener('blur', hide);
+  // Klick nach einer Vorschau nicht als Antippen werten
+  document.addEventListener('click', e => { if(suppress){ suppress = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  document.addEventListener('contextmenu', e => { if(target(e.target)) e.preventDefault(); });
+}
+
 /* ═══════════ Start ═══════════ */
 $('#logout').onclick = logout;
 $('#reload').onclick = () => loadAll().then(() => island('Aktualisiert')).catch(e => island(e.message, true));
