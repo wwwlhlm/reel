@@ -69,10 +69,11 @@ svg{display:block}
 .newt{height:48px;border-radius:16px;border:1px dashed var(--border-2);color:var(--text-2);font-size:14px;width:100%}
 .newt:hover{color:var(--text);border-color:var(--text-3)}
 .tname{font-size:28px;font-weight:500;letter-spacing:-.4px;line-height:1.15;background:none;border:0;outline:0;width:100%;padding:0 4px}
-.ex{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:0 14px;align-items:center;padding:0 10px 0 0;border-radius:20px;overflow:hidden;transition:background-color .3s}
-.ex>.thumb{grid-row:1;width:96px;height:96px;aspect-ratio:auto;border-radius:20px 0 0 20px;align-self:start}
+.ex{--inset:6px;display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:0 14px;align-items:center;padding:var(--inset) 10px var(--inset) var(--inset);border-radius:20px;overflow:hidden;transition:background-color .3s}
+/* Innenradius = Kartenradius − Abstand, damit die Rundungen parallel laufen */
+.ex>.thumb{grid-row:1;width:96px;height:96px;aspect-ratio:auto;border-radius:calc(20px - var(--inset));align-self:start}
 .ex>.thumb.letter{font-size:32px}
-.ex .exmain{padding:10px 0;align-self:stretch;justify-content:center}
+.ex .exmain{padding:4px 0;align-self:stretch;justify-content:center}
 .ex .exmain .nm{font-size:15px}
 .ex.open{background:var(--surface-2)}
 .exwrap{grid-column:1/-1;display:grid;grid-template-rows:0fr;transition:grid-template-rows .5s var(--spring)}
@@ -86,7 +87,7 @@ svg{display:block}
 .ex .order{flex-direction:row;gap:4px}
 .ex .order button{width:32px;height:32px}
 .ex .order button:disabled{opacity:.25;cursor:default}
-.exedit{display:flex;flex-direction:column;gap:10px;padding:14px 4px 14px 14px}
+.exedit{display:flex;flex-direction:column;gap:10px;padding:12px 0 8px 8px}
 .ex.open .exedit .step,.ex.open .exedit .unit{background:var(--surface)}
 .exedit .steps{margin:0;gap:6px}
 .exedit .step button{width:30px;height:30px}
