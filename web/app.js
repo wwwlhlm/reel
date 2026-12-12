@@ -217,6 +217,7 @@ async function saveTrainings(){
 }
 
 /* ═══════════ Ansichten ═══════════ */
+let openEx = -1;
 let view = 'training', openT = null, tagF = null, q = '';
 function go(v){ if(v !== 'training') document.body.classList.remove('tdetail'); if(v !== 'sammlung' && selMode){ selMode = false; picked.clear(); document.body.classList.remove('selecting'); } view = v; $('#v-training').hidden = v !== 'training'; $('#v-sammlung').hidden = v !== 'sammlung';
   document.querySelectorAll('.dock-item').forEach(b => b.dataset.go === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
@@ -254,7 +255,7 @@ function drawT(){
     $('#tview').onclick = e => {
       const o = e.target.closest('[data-open]'), s = e.target.closest('[data-start]');
       if(s){ startWork(trainings.find(t => t.id === s.dataset.start)); return; }
-      if(o){ openT = o.dataset.open; drawT(); scrollTo(0, 0); return; }
+      if(o){ openT = o.dataset.open; openEx = -1; drawT(); scrollTo(0, 0); return; }
       if(e.target.closest('#newt')){ const t = {id:crypto.randomUUID().slice(0, 8), name:'Neues Training', ex:[], log:[]}; trainings.push(t); trChanged(t.id); openT = t.id; drawT(); }
     };
     return;
@@ -263,21 +264,26 @@ function drawT(){
   $('#tview').innerHTML = `<button class="s-back press" id="tback">${IC.back}Trainings</button>
     <div class="head" style="flex-direction:column;align-items:stretch;gap:2px"><div class="sub" style="padding:0 4px">${t.ex.length} Übungen · etwa ${mins(t)} min</div>
       <input class="tname" id="tname" value="${esc(t.name)}" aria-label="Name des Trainings"></div>
-    ${t.ex.map((e, i) => { const v = e.v ? V(e.v) : null; return `<div class="card ex" data-i="${i}">
+    ${t.ex.map((e, i) => { const v = e.v ? V(e.v) : null, open = openEx === i;
+      const title = e.v ? (v ? esc(v.title) : '<span style="color:var(--bad)">Video fehlt</span>') : esc(e.name || 'Übung ohne Namen');
+      const sum = `${e.sets} × ${amount(e)}${e.rest ? ` · ${e.rest} s Pause` : ''}`;
+      return `<div class="card ex ${open ? 'open' : ''}" data-i="${i}">
       ${exThumb(e)}
-      <div>${e.v ? `<div class="nm">${v ? esc(v.title) : '<span style="color:var(--bad)">Video fehlt</span>'}</div><div class="ac">${v ? '@' + esc(v.uploader) : esc(e.v)}</div>`
-        : `<input class="exname" data-name="${i}" value="${esc(e.name || '')}" placeholder="Name der Übung" aria-label="Name der Übung"><div class="ac">ohne Video</div>`}
+      <button class="exmain" data-toggle aria-expanded="${open}"><span class="nm">${title}</span><span class="sum">${esc(sum)}</span></button>
+      <div class="order"><button data-m="-1" aria-label="Nach oben" ${i ? '' : 'disabled'}>↑</button><button data-m="1" aria-label="Nach unten" ${i < t.ex.length - 1 ? '' : 'disabled'}>↓</button></div>
+      ${open ? `<div class="exedit">
+        ${e.v ? '' : `<input class="exname" data-name="${i}" value="${esc(e.name || '')}" placeholder="Name der Übung" aria-label="Name der Übung">`}
         <div class="steps">
-          <div class="step"><button data-k="sets" data-d="-1" aria-label="Weniger Sätze">−</button><span>${e.sets}<small>Sätze</small></span><button data-k="sets" data-d="1" aria-label="Mehr Sätze">+</button></div>
-          <div class="step"><button data-k="val" data-d="-1" aria-label="Weniger">−</button><span>${e.mode === 'zeit' ? e.val + '<small>s</small>' : e.val + '<small>Wdh.</small>'}</span><button data-k="val" data-d="1" aria-label="Mehr">+</button></div>
+          <div class="step"><button data-k="sets" data-d="-1" aria-label="Weniger Sätze">−</button><span>${e.sets}<small>×</small></span><button data-k="sets" data-d="1" aria-label="Mehr Sätze">+</button></div>
+          <div class="step"><button data-k="val" data-d="-1" aria-label="Weniger">−</button><span>${e.val}<small>${e.mode === 'zeit' ? 's' : 'Wdh.'}</small></span><button data-k="val" data-d="1" aria-label="Mehr">+</button></div>
           <div class="unit"><button data-mode="wdh" aria-pressed="${e.mode === 'wdh'}">Wdh.</button><button data-mode="zeit" aria-pressed="${e.mode === 'zeit'}">Zeit</button></div>
           <div class="step"><button data-k="rest" data-d="-1" aria-label="Kürzere Pause">−</button><span>${e.rest}<small>s Pause</small></span><button data-k="rest" data-d="1" aria-label="Längere Pause">+</button></div>
-        </div></div>
-      <div class="order"><button data-m="-1" aria-label="Nach oben">↑</button><button data-m="1" aria-label="Nach unten">↓</button><button data-m="x" aria-label="Entfernen">✕</button></div>
+        </div>
+        <button class="exdel" data-m="x">Aus dem Training entfernen</button></div>` : ''}
     </div>`; }).join('') || '<div class="card empty">Noch keine Übungen.<br>Füg welche aus deiner Sammlung hinzu.</div>'}
     <div class="addrow"><button class="newt press" id="addex">+ Aus der Sammlung</button><button class="newt press" id="addfree">+ Ohne Video</button></div>
     <button class="newt press" id="tdel" style="border-color:transparent;color:var(--text-3)">Training löschen</button>
-    ${t.ex.length ? `<div class="startbar"><button class="pill pill-white big press" id="start">${IC.play}Training starten</button></div>` : ''}`;
+    ${t.ex.length ? `<div class="startbar"><button class="pill pill-white press startbtn" id="start">${IC.play}Training starten</button></div>` : ''}`;
   $('#tname').oninput = e => { t.name = e.target.value; trChanged(t.id); };
   document.querySelectorAll('.exname').forEach(inp => inp.oninput = e => { t.ex[+e.target.dataset.name].name = e.target.value; trChanged(t.id); });
   $('#tview').onclick = e => {
@@ -288,10 +294,12 @@ function drawT(){
     if(e.target.closest('#tdel')){ confirmSheet(`«${t.name}» löschen?`, 'Das Training verschwindet auf allen Geräten. Die Videos bleiben.', 'Löschen', () => {
       trainings = trainings.filter(x => x !== t); trDeleted.add(t.id); trDirty.delete(t.id); clearTimeout(trT); trT = setTimeout(saveTrainings, 100); openT = null; drawT(); }); return; }
     const row = e.target.closest('.ex'); if(!row) return; const i = +row.dataset.i, ex = t.ex[i];
+    if(e.target.closest('[data-toggle]')){ openEx = openEx === i ? -1 : i; const y = scrollY; drawT(); scrollTo(0, y); return; }
     const st = e.target.closest('[data-k]'), md = e.target.closest('[data-mode]'), mv = e.target.closest('[data-m]');
     if(st){ const k = st.dataset.k, d = +st.dataset.d, step = k === 'sets' ? 1 : k === 'rest' ? 15 : ex.mode === 'zeit' ? 5 : 1; ex[k] = Math.max(k === 'rest' ? 0 : 1, ex[k] + d * step); }
     else if(md){ if(ex.mode !== md.dataset.mode){ ex.mode = md.dataset.mode; ex.val = ex.mode === 'zeit' ? 30 : 10; } }
-    else if(mv){ if(mv.dataset.m === 'x') t.ex.splice(i, 1); else { const j = i + +mv.dataset.m; if(j < 0 || j >= t.ex.length) return; [t.ex[i], t.ex[j]] = [t.ex[j], t.ex[i]]; } }
+    else if(mv){ if(mv.dataset.m === 'x'){ t.ex.splice(i, 1); openEx = -1; }
+      else { const j = i + +mv.dataset.m; if(j < 0 || j >= t.ex.length) return; [t.ex[i], t.ex[j]] = [t.ex[j], t.ex[i]]; if(openEx === i) openEx = j; else if(openEx === j) openEx = i; } }
     else return;
     trChanged(t.id); const y = scrollY; drawT(); scrollTo(0, y);
   };
