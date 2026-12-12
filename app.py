@@ -682,7 +682,7 @@ def app_bundle():
     return None
 
 
-@app.get("/api/update")
+@app.get("/api/self-update")
 def api_update_check():
     cur = current_version()
     try:
@@ -694,7 +694,7 @@ def api_update_check():
                    can_install=bool(bundle and os.access(bundle.parent, os.W_OK)))
 
 
-@app.post("/api/update")
+@app.post("/api/self-update")
 def api_update_install():
     try:
         return update_install()
@@ -941,12 +941,12 @@ $('#choose').onclick=async()=>{$('#choose').textContent='Dialog ist offen …';
     y.onclick=async()=>{y.textContent='Verschiebt …';const m=await post('/api/move-library',{});d.remove();
       if(m.ok){toast(`${(await m.json()).moved} Videos verschoben`);status()}else toast('Verschieben hat nicht geklappt.',true)}}};
 $('#quit').onclick=async()=>{await post('/api/quit',{});document.body.innerHTML='<p class="bye">Reel ist beendet. Gemerkte Links werden erst wieder geladen, wenn du Reel öffnest.</p>'};
-async function checkUpdate(){try{const u=await (await fetch('/api/update')).json();
+async function checkUpdate(){try{const u=await (await fetch('/api/self-update')).json();
   $('#upcard').hidden=!u.newer;$('#uptext').textContent=`${u.latest} · du hast ${u.current||'eine ältere Version'}`+(u.can_install?'':' – bitte von Hand installieren');
   $('#upbtn').hidden=!u.can_install;$('#verline').textContent=u.current?'Version '+u.current:''}catch{}}
 $('#upbtn').onclick=async()=>{$('#upbtn').textContent='Lädt …';$('#upbtn').disabled=true;
   const reset=()=>{$('#upbtn').textContent='Aktualisieren';$('#upbtn').disabled=false};
-  let r,j={};try{r=await post('/api/update',{});j=await r.json()}catch(e){toast('Update hat nicht geklappt: '+e.message+' – Details im Protokoll unten',true);reset();return}
+  let r,j={};try{r=await post('/api/self-update',{});j=await r.json()}catch(e){toast('Update hat nicht geklappt: '+e.message+' – Details im Protokoll unten',true);reset();return}
   if(!r.ok){toast('Update hat nicht geklappt: '+(j.error||r.status),true);reset();return}
   if(j.manual){reset();const d=toast('',false,true);d.innerHTML=`macOS lässt Reel sich nicht selbst ersetzen. Der Finder zeigt dir die neue Version (${esc(j.path.split('/').slice(-2,-1)[0]||'')}) – beende Reel und zieh sie in «Programme». <button>OK</button>`;d.querySelector('button').onclick=()=>d.remove();return}
   document.body.innerHTML='<p class="bye">Reel wird aktualisiert und startet gleich neu. Diese Seite lädt sich dann von selbst.</p>';
