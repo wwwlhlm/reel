@@ -696,6 +696,15 @@ def api_update_check():
 
 @app.post("/api/update")
 def api_update_install():
+    try:
+        return update_install()
+    except Exception as ex:
+        import traceback
+        print("Update fehlgeschlagen:", traceback.format_exc())
+        return jsonify(error=f"{type(ex).__name__}: {ex}"[:300]), 500
+
+
+def update_install():
     """Neue Version laden, entpacken, nach dem Beenden austauschen und neu starten.
     Weil kein Browser beteiligt ist, setzt macOS keine Quarantäne – kein «Trotzdem öffnen»."""
     import tempfile
@@ -722,10 +731,15 @@ def api_update_install():
         probe.unlink()
     except Exception as ex:
         print("Update: App darf sich nicht selbst ersetzen:", ex)
-        dl = Path.home() / "Downloads" / f"Reel {rel['tag']}.app"
-        if dl.exists():
-            shutil.rmtree(dl, ignore_errors=True)
-        shutil.move(str(new), dl)
+        dl = new
+        try:   # wenn möglich in «Downloads», sonst im temporären Ordner lassen
+            target = Path.home() / "Downloads" / f"Reel {rel['tag']}.app"
+            if target.exists():
+                shutil.rmtree(target, ignore_errors=True)
+            shutil.move(str(new), target)
+            dl = target
+        except Exception as ex2:
+            print("Update: Downloads nicht beschreibbar, neue Version liegt in", new, ex2)
         subprocess.run(["open", "-R", str(dl)])
         return jsonify(manual=True, path=str(dl), tag=rel["tag"])
     log = APP_DIR / "reel.log"
@@ -934,7 +948,7 @@ $('#upbtn').onclick=async()=>{$('#upbtn').textContent='Lädt …';$('#upbtn').di
   const reset=()=>{$('#upbtn').textContent='Aktualisieren';$('#upbtn').disabled=false};
   let r,j={};try{r=await post('/api/update',{});j=await r.json()}catch(e){toast('Update hat nicht geklappt: '+e.message+' – Details im Protokoll unten',true);reset();return}
   if(!r.ok){toast('Update hat nicht geklappt: '+(j.error||r.status),true);reset();return}
-  if(j.manual){reset();const d=toast('',false,true);d.innerHTML=`macOS lässt Reel sich nicht selbst ersetzen. Die neue Version liegt in «Downloads» – beende Reel und zieh sie in «Programme». <button>OK</button>`;d.querySelector('button').onclick=()=>d.remove();return}
+  if(j.manual){reset();const d=toast('',false,true);d.innerHTML=`macOS lässt Reel sich nicht selbst ersetzen. Der Finder zeigt dir die neue Version (${esc(j.path.split('/').slice(-2,-1)[0]||'')}) – beende Reel und zieh sie in «Programme». <button>OK</button>`;d.querySelector('button').onclick=()=>d.remove();return}
   document.body.innerHTML='<p class="bye">Reel wird aktualisiert und startet gleich neu. Diese Seite lädt sich dann von selbst.</p>';
   const t=setInterval(async()=>{try{const s=await fetch('/api/status');if(s.ok){clearInterval(t);location.reload()}}catch{}},1500)};
 status();setInterval(status,3000);checkUpdate();setInterval(checkUpdate,6*3600e3);
