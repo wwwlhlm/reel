@@ -425,7 +425,7 @@ function openCapture(prefill = ''){
   sheet('Erfassen', `<form class="linkbox" id="addform">
       <div class="r"><svg class="ico" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
         <input id="addurl" placeholder="Instagram-Link einfügen" aria-label="Instagram-Link" inputmode="url" autocomplete="off" value="${esc(prefill)}">
-        ${navigator.clipboard?.readText ? `<button class="pill pill-dark press" type="button" id="paste" ${prefill ? 'hidden' : ''}>Einsetzen</button>` : ''}
+        ${navigator.clipboard?.readText && !matchMedia('(hover: none) and (pointer: coarse)').matches ? `<button class="pill pill-dark press" type="button" id="paste" ${prefill ? 'hidden' : ''}>Einsetzen</button>` : ''}
         <button class="pill pill-white press" type="submit">Merken</button></div>
       <div class="r tags"><svg class="ico" viewBox="0 0 24 24"><path d="M20 12 12 20l-9-9V4h7z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>
         <input id="addtags" placeholder="Tags, mit Komma getrennt (optional)" aria-label="Tags" autocomplete="off" autocapitalize="words" enterkeyhint="done"></div>
