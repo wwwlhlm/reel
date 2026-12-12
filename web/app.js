@@ -189,6 +189,7 @@ async function saveMeta(v, patch){
   const path = '/videos/' + v.name.replace(/\.[^.]+$/, '.json');
   let m = {}; try{ m = JSON.parse((await download(path)).text); }catch{}
   Object.assign(m, patch); Object.assign(v, patch, patch.tags ? {tags:cleanTags(patch.tags)} : {});
+  if('title' in patch && !patch.title){ delete m.title; v.title = titleOf({...m, uploader:v.uploader}); }   // leer = wieder Titel aus der Caption
   await upload(path, JSON.stringify(m, null, 2));
   ls.set('reel.cache', {videos, trainings, built:indexBuilt});
 }
@@ -499,6 +500,7 @@ async function openVideo(name){
   const v = V(name); if(!v) return;
   const all = tagCounts().map(x => x[0]);
   sheet(v.title, `<video id="svid" controls playsinline loop preload="metadata" poster="${thumbs.get(name)?.src || ''}"></video>
+    <div><div class="label" style="margin-bottom:8px">Titel</div><input class="note titlein" id="vtitle" value="${esc(v.title)}" placeholder="${esc(titleOf({caption:v.caption, uploader:v.uploader}))}" autocomplete="off" enterkeyhint="done" aria-label="Titel"></div>
     <dl class="kv"><dt>Account</dt><dd>@${esc(v.uploader)}${v.uploader_name ? ` <span class="muted">${esc(v.uploader_name)}</span>` : ''}</dd>
       ${v.url ? `<dt>Original</dt><dd><a href="${esc(v.url)}" target="_blank" rel="noopener" style="color:var(--text)">Auf Instagram öffnen ↗</a></dd>` : ''}
       ${v.added ? `<dt>Hinzugefügt</dt><dd>${esc(v.added)}</dd>` : ''}</dl>
@@ -526,12 +528,16 @@ async function openVideo(name){
       ${note ? `<p class="captext">${esc(note)}</p>` : ''}
       <div class="caprow">${ex && v.title !== ex ? `<button class="pill pill-dark press" id="captitle">Als Titel übernehmen</button>` : ''}
         ${note && !noteHas ? `<button class="pill pill-dark press" id="capnote">${v.note ? 'Zur Notiz hinzufügen' : 'Als Notiz übernehmen'}</button>` : ''}</div></div>`;
-    if($('#captitle')) $('#captitle').onclick = () => saveMeta(v, {title:ex}).then(() => { $('#sheetContent h2').textContent = ex; drawCap(); island('Titel übernommen'); }).catch(e => island('Nicht gespeichert: ' + e.message, true));
+    if($('#captitle')) $('#captitle').onclick = () => saveMeta(v, {title:ex}).then(() => { $('#sheetContent h2').textContent = ex; if($('#vtitle')) $('#vtitle').value = ex; drawCap(); island('Titel übernommen'); }).catch(e => island('Nicht gespeichert: ' + e.message, true));
     if($('#capnote')) $('#capnote').onclick = () => { const n = v.note ? v.note.trimEnd() + '\n\n' + note : note;
       saveMeta(v, {note:n}).then(() => { $('#vnote').value = n; drawCap(); island('In die Notiz übernommen'); }).catch(e => island('Nicht gespeichert: ' + e.message, true)); };
   };
   drawCap();
   $('#vtags').onclick = e => { const b = e.target.closest('.chip'); if(!b) return; const t = b.dataset.t; setTags(v.tags.includes(t) ? v.tags.filter(x => x !== t) : [...v.tags, t]); };
+  $('#vtitle').onkeydown = e => { if(e.key === 'Enter'){ e.preventDefault(); e.target.blur(); } };
+  $('#vtitle').onchange = e => { const t = e.target.value.trim();
+    saveMeta(v, {title:t}).then(() => { e.target.value = v.title; $('#sheetContent h2').textContent = v.title; render(); island(t ? 'Titel gespeichert' : 'Titel aus der Caption wiederhergestellt'); })
+      .catch(err => island('Nicht gespeichert: ' + err.message, true)); };
   $('#vnote').onchange = e => saveMeta(v, {note:e.target.value}).then(() => { island('Notiz gespeichert'); drawCap(); }).catch(err => island('Nicht gespeichert: ' + err.message, true));
   $('#totr').onclick = () => addToTraining([name]);
   $('#vdel').onclick = () => confirmSheet('Video löschen?', 'Video, Vorschaubild und Infos verschwinden aus der Dropbox. Du findest sie danach noch einige Zeit unter «Gelöschte Dateien» auf dropbox.com.', 'Löschen', async () => {
