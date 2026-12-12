@@ -275,6 +275,60 @@ svg{display:block}
 .wpanel .next{font-size:12px;color:var(--text-3)}
 .done{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px}
 .done .n{font-size:52px;font-weight:500;letter-spacing:-1px}
+/* Übungen markieren */
+.nex{position:absolute;left:6px;top:6px;font-size:11px;font-weight:500;background:rgba(0,0,0,.6);padding:2px 8px;border-radius:999px;z-index:1;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.cutopen{display:flex;align-items:center;gap:12px;text-align:left;background:var(--bg);border-radius:16px;padding:12px 14px}
+.cutopen span{flex:1;display:flex;flex-direction:column;gap:2px}
+.cutopen b{font-weight:500}.cutopen small{font-size:13px;color:var(--text-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cutopen .ico{color:var(--text-3);flex-shrink:0}
+.cut{position:fixed;inset:0;z-index:92;background:var(--bg);overflow-y:auto;overscroll-behavior:contain}
+.fit .cut{bottom:auto;height:var(--sh)}
+.cutin{max-width:560px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 12px) max(16px,env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 110px) max(16px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:12px}
+.cutbar{display:flex;align-items:center;gap:10px}
+.cutbar h2{flex:1;margin:0;font-size:17px;font-weight:500;text-align:center}
+.cutbar .icon-btn.warn{width:auto;padding:0 12px;border-radius:999px;background:var(--bad);color:#fff;font-size:13px}
+.cplayer{position:relative;border-radius:20px;overflow:hidden;background:#000;height:min(46vh,560px)}
+.cplayer video{width:100%;height:100%;object-fit:contain;display:block}
+.ctag{position:absolute;left:12px;top:12px;max-width:calc(100% - 24px);padding:4px 10px;border-radius:999px;background:rgba(0,0,0,.55);font-size:13px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:center;gap:7px;white-space:nowrap;overflow:hidden;pointer-events:none}
+.ctag i{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+.cloopt{position:absolute;right:12px;bottom:12px;padding:4px 10px;border-radius:999px;background:var(--accent);color:#111;font-size:12px;font-weight:600;pointer-events:none}
+.ctl{position:relative;height:56px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer}
+.ctrack{position:absolute;left:0;right:0;top:12px;height:32px;border-radius:10px;overflow:hidden;background:var(--surface-2);display:flex}
+.cseg{height:100%;border-right:2px solid var(--bg);transition:filter .2s;flex-shrink:0}
+.cseg.off{background:repeating-linear-gradient(135deg,var(--surface-2) 0 6px,var(--surface-3) 6px 12px)}
+.cseg.sel{filter:brightness(1.3)}
+.cmk{position:absolute;top:4px;width:24px;height:48px;margin-left:-12px;display:flex;justify-content:center;cursor:ew-resize}
+.cmk::before{content:"";width:3px;border-radius:2px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.4)}
+.cmk.sel::before{background:var(--accent);width:4px}
+.cph{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--accent);pointer-events:none}
+.cph::after{content:"";position:absolute;top:-2px;left:-5px;width:12px;height:12px;border-radius:50%;background:var(--accent)}
+.ctimes{display:flex;justify-content:space-between;font-size:12px;color:var(--text-3);font-variant-numeric:tabular-nums;margin-top:-4px}
+.cctrl{display:flex;align-items:center;gap:8px;justify-content:center}
+.cplay{width:52px;height:52px;border-radius:50%;background:var(--surface-2);display:grid;place-items:center}
+.cplay .ico{width:22px;height:22px}
+.cnudge{height:40px;padding:0 12px;border-radius:12px;background:var(--surface);font-size:13px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.cnudge:hover{color:var(--text)}
+.chint{font-size:12px;color:var(--text-3);text-align:center;min-height:1.5em;margin-top:-4px}
+.ccap{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:16px;background:var(--surface);font-size:13px;color:var(--text-2)}
+.ccap b{color:var(--text);font-weight:500}.ccap .ico{flex-shrink:0;margin-top:1px;color:var(--accent)}
+.clist{padding:6px}
+.csec{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:8px 8px 8px 10px;border-radius:14px;transition:background-color .2s;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.csec.sel{background:var(--surface-2)}
+.cdot{width:10px;height:10px;border-radius:50%}
+.csec input{border:0;outline:0;background:transparent;font-size:16px;width:100%;padding:2px 0;border-bottom:1px dashed transparent;-webkit-user-select:text;user-select:text}
+.csec input:focus{border-bottom-color:var(--accent)}
+.csec input::placeholder{color:var(--text-3)}
+.csec .t{display:block;font-size:12px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.cmini{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:var(--text-2);background:var(--bg)}
+.cmini.on{background:var(--accent);color:#111}
+.cmini .ico{width:15px;height:15px}
+.csec.skip input{color:var(--text-3);text-decoration:line-through}
+.cempty{padding:18px;text-align:center;color:var(--text-2);font-size:14px}
+.cfab{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 18px);z-index:93;height:52px;padding:0 24px;border-radius:999px;background:#fff;color:#111;font-size:15px;font-weight:500;display:flex;align-items:center;gap:8px;box-shadow:0 10px 30px rgba(0,0,0,.5);white-space:nowrap;transition:transform .35s var(--spring),opacity .2s}
+.cfab:active{transform:translateX(-50%) scale(.95)}
+.cfab:disabled{opacity:.45}
+.cfab .ico{width:20px;height:20px;stroke-width:2.2}
+.fit .cfab{bottom:calc(env(safe-area-inset-bottom) + 18px - var(--gap,0px))}
 /* Desktop */
 @media (min-width:900px){
   .view{max-width:1180px;padding-left:32px;padding-right:32px}
@@ -334,6 +388,7 @@ svg{display:block}
 <div class="scrim" id="scrim"></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true"><div class="grab"></div><div id="sheetContent" style="display:flex;flex-direction:column;min-height:0"></div></div>
 <div class="work" id="work" hidden></div>
+<div class="cut" id="cut" hidden></div>
 <div class="peek" id="peek" hidden aria-hidden="true"></div>
 
 <script src="config.js"></script>

@@ -12,6 +12,11 @@ const IC = {
   back:'<svg class="ico" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
   x:'<svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   play:'<svg class="ico" viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><path d="M7 4.5v15l12-7.5z"/></svg>',
+  next:'<svg class="ico" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+  loop:'<svg class="ico" viewBox="0 0 24 24"><path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/></svg>',
+  pause:'<svg class="ico" viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
+  list:'<svg class="ico" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7"/></svg>',
+  plus:'<svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   film:'<svg class="ico" viewBox="0 0 24 24" style="width:30%;height:30%;color:var(--text-3)"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 9.5v5l4-2.5z"/></svg>',
 };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
@@ -156,8 +161,16 @@ async function loadAll(){
 }
 function metaToVideo(name, m){
   return {title:m.title || titleOf(m), index:m.index, uploader:m.uploader || '', uploader_name:m.uploader_name || '', url:m.url || '', caption:m.caption || '',
-    note:m.note || '', added:m.added || '', duration:m.duration, tags:cleanTags(m.tags)};
+    note:m.note || '', added:m.added || '', duration:m.duration, tags:cleanTags(m.tags), sections:m.sections || []};
 }
+/* Abschnitte: ein Video mit mehreren Übungen – jede Übung ist ein Zeitbereich */
+const secsOf = v => (v?.sections || []).filter(s => !s.skip);
+const secOf = (name, id) => id ? (V(name)?.sections || []).find(s => s.id === id && !s.skip) : null;
+const keyOf = (name, id) => id ? name + '#' + id : name;
+const splitKey = k => { const i = k.indexOf('#'); return i < 0 ? [k, null] : [k.slice(0, i), k.slice(i + 1)]; };
+/* «Video» oder dessen Übungen einzeln – so landen sie im Training */
+const expand = name => { const ss = secsOf(V(name)); return ss.length ? ss.map(s => keyOf(name, s.id)) : [name]; };
+const exFromKey = k => { const [v, s] = splitKey(k); return s ? {v, s, ...presetFor(v)} : {v, ...presetFor(v)}; };
 async function loadQueue(){
   const es = await listFolder('/warteliste');
   return (await Promise.all(es.map(async e => { try{ return {...JSON.parse((await download(e.path_lower)).text), file:e.path_lower, rev:e.rev}; }
@@ -167,22 +180,28 @@ async function loadQueue(){
 
 /* Vorschaubilder: 25 pro Anfrage, im Browser zwischengespeichert */
 async function loadThumbs(){
-  const need = videos.filter(v => v.thumb && files.has(v.thumb) && thumbs.get(v.name)?.rev !== files.get(v.thumb).rev);
+  const want = [];
+  videos.forEach(v => { if(v.thumb) want.push({k:v.name, f:v.thumb}); Object.entries(v.sthumbs || {}).forEach(([id, f]) => want.push({k:keyOf(v.name, id), f})); });
+  const need = want.filter(x => files.has(x.f) && thumbs.get(x.k)?.rev !== files.get(x.f).rev);
   for(let i = 0; i < need.length; i += 25){
     const part = need.slice(i, i + 25);
     try{
       const r = await call('https://content.dropboxapi.com/2/files/get_thumbnail_batch', {method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({entries:part.map(v => ({path:'/videos/' + v.thumb, format:'jpeg', size:'w256h256', mode:'fitone_bestfit'}))})});
+        body:JSON.stringify({entries:part.map(x => ({path:'/videos/' + x.f, format:'jpeg', size:'w256h256', mode:'fitone_bestfit'}))})});
       const j = await r.json();
-      j.entries.forEach((e, k) => { if(e['.tag'] === 'success') thumbs.set(part[k].name, {rev:files.get(part[k].thumb).rev, src:'data:image/jpeg;base64,' + e.thumbnail}); });
-      document.querySelectorAll('[data-th]').forEach(el => { const t = thumbs.get(el.dataset.th); if(t && !el.querySelector('img')) el.insertAdjacentHTML('afterbegin', `<img src="${t.src}" alt="">`); });
+      j.entries.forEach((e, k) => { if(e['.tag'] === 'success') thumbs.set(part[k].k, {rev:files.get(part[k].f).rev, src:'data:image/jpeg;base64,' + e.thumbnail}); });
+      document.querySelectorAll('[data-th]').forEach(el => { const t = thumbs.get(el.dataset.th), img = el.querySelector('img');
+        if(t && (!img || img.dataset.fb)){ img?.remove(); el.insertAdjacentHTML('afterbegin', `<img src="${t.src}" alt="">`); } });
     }catch(e){ console.warn('Vorschaubilder', e); }
   }
   const keep = {}; let size = 0;
-  for(const v of videos){ const t = thumbs.get(v.name); if(t && size < 3e6){ keep[v.name] = t; size += t.src.length; } }
+  for(const x of want){ const t = thumbs.get(x.k); if(t && size < 3e6){ keep[x.k] = t; size += t.src.length; } }
   ls.set('reel.thumbs', keep);
 }
-const thumb = (name, extra = '') => { const t = thumbs.get(name); return `<div class="thumb" data-th="${esc(name)}">${t ? `<img src="${t.src}" alt="">` : IC.film}${extra}</div>`; };
+// Abschnitt ohne eigenes Bild: Bild des ganzen Videos, bis Reel auf dem Mac eines erstellt hat
+const thumb = (name, extra = '') => { const t = thumbs.get(name), fb = !t && thumbs.get(splitKey(name)[0]);
+  return `<div class="thumb" data-th="${esc(name)}">${t ? `<img src="${t.src}" alt="">` : fb ? `<img src="${fb.src}" alt="" data-fb="1">` : IC.film}${extra}</div>`; };
+const secLen = s => `<span class="len">${Math.max(1, Math.round(s.end - s.start))} s</span>`;
 
 /* Video-Infos speichern (.json neben dem Video) */
 async function saveMeta(v, patch){
@@ -237,8 +256,8 @@ $('#scrim').onclick = closeSheet; $('#sheet').addEventListener('click', e => { i
 /* ─── Training ─── */
 const mins = t => Math.max(1, Math.round(t.ex.reduce((s, e) => s + e.sets * ((e.mode === 'zeit' ? e.val : e.val * 4) + e.rest), 0) / 60));
 const amount = e => e.mode === 'zeit' ? (e.val >= 60 && e.val % 60 === 0 ? `${e.val/60} min` : `${e.val} s`) : `${e.val} Wdh.`;
-const exTitle = e => e.v ? (V(e.v)?.title || 'Video fehlt') : (e.name || 'Übung');
-const exThumb = e => e.v ? thumb(e.v) : `<div class="thumb letter">${esc((e.name || 'Ü').trim().charAt(0).toUpperCase())}</div>`;
+const exTitle = e => e.v ? (secOf(e.v, e.s)?.name || V(e.v)?.title || 'Video fehlt') : (e.name || 'Übung');
+const exThumb = e => e.v ? thumb(secOf(e.v, e.s) ? keyOf(e.v, e.s) : e.v) : `<div class="thumb letter">${esc((e.name || 'Ü').trim().charAt(0).toUpperCase())}</div>`;
 const lastOf = t => (t.log || []).at(-1)?.date;
 
 function drawT(){
@@ -266,7 +285,7 @@ function drawT(){
     <div class="head" style="flex-direction:column;align-items:stretch;gap:2px"><div class="sub" style="padding:0 4px">${t.ex.length} Übungen · etwa ${mins(t)} min</div>
       <input class="tname" id="tname" value="${esc(t.name)}" aria-label="Name des Trainings"></div>
     ${t.ex.map((e, i) => { const v = e.v ? V(e.v) : null, open = openEx === i;
-      const title = e.v ? (v ? esc(v.title) : '<span style="color:var(--bad)">Video fehlt</span>') : esc(e.name || 'Übung ohne Namen');
+      const title = e.v ? (v ? esc(exTitle(e) || 'Übung ohne Namen') : '<span style="color:var(--bad)">Video fehlt</span>') : esc(e.name || 'Übung ohne Namen');
       const sum = `${e.sets} × ${amount(e)}${e.rest ? ` · ${e.rest} s Pause` : ''}`;
       return `<div class="card ex ${open ? 'open' : ''}" data-i="${i}">
       ${exThumb(e)}
@@ -327,8 +346,13 @@ function pickExercises(t){
   const sel = new Set(), pf = new Set();
   const tags = tagCounts();
   let pq = '';
-  const match = v => [...pf].every(g => v.tags.includes(g)) && (!pq || [v.title, v.note, v.uploader, v.caption, v.tags.join(' ')].join(' ').toLowerCase().includes(pq));
-  const draw = () => { const list = videos.filter(match); $('#pempty').hidden = list.length > 0; $('#pick').innerHTML = list.map(v => `<button data-v="${esc(v.name)}" class="${sel.has(v.name) ? 'on' : ''}">${thumb(v.name)}<span>${esc(v.title)}</span></button>`).join(''); };
+  const match = v => [...pf].every(g => v.tags.includes(g)) && (!pq || [v.title, v.note, v.uploader, v.caption, v.tags.join(' '), secsOf(v).map(x => x.name).join(' ')].join(' ').toLowerCase().includes(pq));
+  // Videos mit Abschnitten erscheinen hier als einzelne Übungen
+  const items = () => videos.filter(match).flatMap(v => { const ss = secsOf(v);
+    if(!ss.length) return [{k:v.name, t:v.title, extra:''}];
+    const hit = pq ? ss.filter(x => (x.name || '').toLowerCase().includes(pq)) : [];   // Suche trifft eine Übung: nur diese zeigen
+    return (hit.length ? hit : ss).map(x => ({k:keyOf(v.name, x.id), t:x.name || v.title, extra:secLen(x)})); });
+  const draw = () => { const list = items(); $('#pempty').hidden = list.length > 0; $('#pick').innerHTML = list.map(x => `<button data-v="${esc(x.k)}" class="${sel.has(x.k) ? 'on' : ''}">${thumb(x.k, x.extra)}<span>${esc(x.t)}</span></button>`).join(''); };
   sheet('Übungen wählen', `<div class="pickhead"><input class="searchbox" id="psearch" type="search" placeholder="Suchen" aria-label="Übungen suchen" autocomplete="off">
     <div class="chips" id="pchips"><button class="chip on" data-t="">Alle</button>${tags.map(([g]) => `<button class="chip" data-t="${esc(g)}">${esc(g)}</button>`).join('')}</div></div>
     <div class="pick" id="pick"></div><p class="muted" id="pempty" hidden style="margin:0;text-align:center">Nichts gefunden.</p>
@@ -340,7 +364,7 @@ function pickExercises(t){
     $('#pchips').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.t ? pf.has(c.dataset.t) : !pf.size)); draw(); };
   $('#pick').onclick = e => { const b = e.target.closest('button'); if(!b) return; const n = b.dataset.v; sel.has(n) ? sel.delete(n) : sel.add(n); b.classList.toggle('on', sel.has(n));
     const ok = $('#pickok'); ok.disabled = !sel.size; ok.textContent = sel.size ? `${sel.size} hinzufügen` : 'Hinzufügen'; };
-  $('#pickok').onclick = () => { sel.forEach(v => t.ex.push({v, ...presetFor(v)})); trChanged(t.id); closeSheet(); drawT(); island(`${sel.size} Übung${sel.size > 1 ? 'en' : ''} hinzugefügt`); };
+  $('#pickok').onclick = () => { sel.forEach(k => t.ex.push(exFromKey(k))); trChanged(t.id); closeSheet(); drawT(); island(`${sel.size} Übung${sel.size > 1 ? 'en' : ''} hinzugefügt`); };
 }
 
 /* ─── Infos aus der Caption ─── */
@@ -363,8 +387,9 @@ function addToTraining(names, done){
     trainings.map(t => `<button class="opt press" data-t="${t.id}"><div><strong>${esc(t.name)}</strong><span>${t.ex.length} Übungen</span></div></button>`).join('') +
     `<form class="newtr" id="newtr"><input class="note" id="newtrname" style="min-height:0;height:48px" placeholder="Neues Training, z. B. Kraft A" autocomplete="off" enterkeyhint="done">
       <button class="pill pill-white press" type="submit" id="newtrok" disabled>Erstellen</button></form>`);
-  const finish = t => { names.forEach(n => t.ex.push({v:n, ...presetFor(n)})); trChanged(t.id); closeSheet();
-    island(`${names.length > 1 ? names.length + ' Videos' : 'Video'} zu «${t.name}» hinzugefügt`); done && done(t); };
+  const keys = names.flatMap(expand);
+  const finish = t => { keys.forEach(k => t.ex.push(exFromKey(k))); trChanged(t.id); closeSheet();
+    island(`${keys.length > names.length ? keys.length + ' Übungen' : names.length > 1 ? names.length + ' Videos' : 'Video'} zu «${t.name}» hinzugefügt`); done && done(t); };
   $('#sheetContent .sh-body').onclick = e => { const b = e.target.closest('[data-t]'); if(b) finish(trainings.find(x => x.id === b.dataset.t)); };
   $('#newtrname').oninput = e => { $('#newtrok').disabled = !e.target.value.trim(); };
   $('#newtr').onsubmit = e => { e.preventDefault(); const name = $('#newtrname').value.trim(); if(!name) return;
@@ -382,7 +407,7 @@ function drawS(){
   $('#selbtn').textContent = selMode ? 'Fertig' : 'Auswählen';
   document.body.classList.toggle('selecting', selMode);
   $('#grid').innerHTML = list.map((v, i) => `<button class="vb press ${picked.has(v.name) ? 'picked' : ''}" data-v="${esc(v.name)}" style="animation-delay:${selMode ? 0 : Math.min(i, 12) * 25}ms">
-    ${thumb(v.name, v.duration ? `<span class="len">${Math.floor(v.duration / 60)}:${String(Math.round(v.duration % 60)).padStart(2, '0')}</span>` : '')}
+    ${thumb(v.name, (secsOf(v).length > 1 ? `<span class="nex">${secsOf(v).length} Übungen</span>` : '') + (v.duration ? `<span class="len">${Math.floor(v.duration / 60)}:${String(Math.round(v.duration % 60)).padStart(2, '0')}</span>` : ''))}
     <div class="m"><span>${esc(v.title)}</span><span class="tg">${esc(v.tags.join(', ') || 'ohne Tags')}</span><span class="a">@${esc(v.uploader)}</span></div></button>`).join('')
     || `<div class="card empty" style="grid-column:1/-1">${videos.length ? 'Nichts gefunden.' : 'Noch keine Videos. Tippe unten auf + und merk dir einen Link – Reel auf dem Mac lädt ihn.'}</div>`;
   updateBadge(); drawSelBar();
@@ -508,6 +533,8 @@ async function openVideo(name){
     <div><div class="label" style="margin-bottom:8px">Notiz</div><textarea class="note" id="vnote" placeholder="z. B. 3 × 12, langsam ablassen">${esc(v.note)}</textarea></div>
     <div id="capbox"></div>
     ${v.caption ? `<details><summary class="label" style="cursor:pointer">Caption</summary><p class="muted" style="white-space:pre-line;margin:8px 0 0">${esc(v.caption)}</p></details>` : ''}
+    <button class="cutopen press" id="vcut"><span><b>${secsOf(v).length ? `${secsOf(v).length} Übung${secsOf(v).length > 1 ? 'en' : ''} markiert` : 'Übungen markieren'}</b>
+      <small>${secsOf(v).length ? esc(secsOf(v).map(x => x.name || 'Ohne Namen').join(' · ')) : capOf(v).exercises.length > 1 && !carouselExercise(v) ? `Die Caption nennt ${capOf(v).exercises.length} Übungen – teil das Video in einzelne Übungen auf` : 'Mehrere Übungen in einem Video? Teil es in Abschnitte auf'}</small></span>${IC.next}</button>
     <button class="pill pill-white big press" id="totr">Zu einem Training hinzufügen</button>
     <button class="pill big press" id="vdel" style="background:none;color:var(--text-3)">Video löschen</button>`);
   tempLink(name).then(u => { const el = $('#svid'); if(el) setupVideo(el, u); }).catch(e => island('Video lässt sich nicht laden: ' + e.message, true));
@@ -540,13 +567,160 @@ async function openVideo(name){
       .catch(err => island('Nicht gespeichert: ' + err.message, true)); };
   $('#vnote').onchange = e => saveMeta(v, {note:e.target.value}).then(() => { island('Notiz gespeichert'); drawCap(); }).catch(err => island('Nicht gespeichert: ' + err.message, true));
   $('#totr').onclick = () => addToTraining([name]);
+  $('#vcut').onclick = () => openCut(name);
   $('#vdel').onclick = () => confirmSheet('Video löschen?', 'Video, Vorschaubild und Infos verschwinden aus der Dropbox. Du findest sie danach noch einige Zeit unter «Gelöschte Dateien» auf dropbox.com.', 'Löschen', async () => {
     try{
       const base = name.replace(/\.[^.]+$/, '');
-      await rpc('files/delete_batch', {entries:[name, base + '.json', base + '.jpg'].filter(n => files.has(n)).map(n => ({path:'/videos/' + n}))});
+      await rpc('files/delete_batch', {entries:[name, base + '.json', base + '.jpg', ...Object.values(v.sthumbs || {})].filter(n => files.has(n)).map(n => ({path:'/videos/' + n}))});
       setVideos(videos.filter(x => x.name !== name)); drawS(); island('Gelöscht');
     }catch(e){ island('Löschen hat nicht geklappt: ' + e.message, true); }
   });
+}
+
+/* ─── Übungen markieren: ein Video in Abschnitte aufteilen ─── */
+let CUT = null;
+const CUTCOL = ['#e0a3ad','#9fc7a5','#a6b8dd','#e2c58f','#c3a6d8','#94cbc7','#d9a98f','#b7c48e'];
+const f1 = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')},${Math.floor((t % 1) * 10 + 1e-6)}`;
+const cutSorted = () => CUT.secs.sort((a, b) => a.start - b.start);
+const cutEnd = i => CUT.secs[i + 1]?.start ?? CUT.dur;
+function cutName(s){
+  if(!s.auto) return s.name;
+  const k = CUT.secs.filter(x => !x.skip).indexOf(s);
+  return k >= 0 ? (CUT.cap[k] || '') : '';
+}
+function cutAt(t){ let r = -1; CUT.secs.forEach((s, i) => { if(t >= s.start) r = i; }); return r; }
+
+async function openCut(name){
+  const v = V(name); if(!v) return;
+  closeSheet();
+  CUT = {v, dur:v.duration || 0, cap:carouselExercise(v) ? [] : capOf(v).exercises, sel:-1, loop:-1, dirty:false, sure:false,
+    secs:(v.sections || []).map(s => ({id:s.id, start:s.start, name:s.name || '', skip:!!s.skip, auto:false}))};
+  cutSorted();
+  const el = $('#cut'); el.hidden = false; el.scrollTop = 0; document.body.style.overflow = 'hidden';
+  el.innerHTML = `<div class="cutin">
+    <div class="cutbar"><button class="icon-btn press" id="cclose" aria-label="Schliessen">${IC.x}</button><h2>Übungen markieren</h2>
+      <button class="pill pill-white press" id="csave">Sichern</button></div>
+    <div class="cplayer" id="cplayer"><video id="cvid" playsinline preload="auto" poster="${thumbs.get(name)?.src || ''}"></video>
+      <div class="ctag" id="ctag"></div><div class="cloopt" id="cloopt" hidden>Abschnitt in Schleife</div></div>
+    <div><div class="ctl" id="ctl"><div class="ctrack" id="ctrack"></div><div id="cmarks"></div><div class="cph" id="cph"></div></div>
+      <div class="ctimes"><span id="ctcur">0:00,0</span><span id="ctdur"></span></div></div>
+    <div class="cctrl"><button class="cnudge press" data-n="-0.5">−0,5 s</button><button class="cplay press" id="cplay" aria-label="Abspielen">${IC.play}</button><button class="cnudge press" data-n="0.5">+0,5 s</button></div>
+    <div class="chint" id="chint"></div>
+    ${CUT.cap.length > 1 ? `<div class="ccap">${IC.list}<span>Die Caption nennt <b>${CUT.cap.length} Übungen</b>. Reel setzt die Namen der Reihe nach ein, sobald du Abschnitte markierst.</span></div>` : ''}
+    <div class="label" style="padding:4px 4px 0">Abschnitte</div>
+    <div class="card clist" id="clist"></div>
+  </div>
+  <button class="cfab" id="cmark">${IC.plus}Hier beginnt eine Übung</button>`;
+  const vid = $('#cvid');
+  vid.muted = soundOff;
+  vid.addEventListener('loadedmetadata', () => { if(vid.duration && isFinite(vid.duration)){ CUT.dur = vid.duration; cutDraw(); } });
+  vid.addEventListener('play', cutInfo); vid.addEventListener('pause', cutInfo);
+  try{ vid.src = await tempLink(name); }catch(e){ island('Video lässt sich nicht laden: ' + e.message, true); }
+  $('#cclose').onclick = cutClose;
+  $('#csave').onclick = cutSave;
+  $('#cplay').onclick = () => { if(vid.paused){ if(vid.currentTime >= CUT.dur - .05) vid.currentTime = 0; vid.play().catch(() => {}); } else vid.pause(); };
+  $('#cvid').onclick = () => $('#cplay').click();
+  document.querySelectorAll('.cnudge').forEach(b => b.onclick = () => cutNudge(+b.dataset.n));
+  $('#cmark').onclick = cutMark;
+  cutTimeline(); cutListEvents(); cutDraw();
+  const loop = () => { if(!CUT) return;
+    if(CUT.loop >= 0 && !vid.paused){ const s = CUT.secs[CUT.loop]; if(s && vid.currentTime >= cutEnd(CUT.loop)) vid.currentTime = s.start; }
+    cutInfo(); requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+}
+function cutClose(){
+  if(CUT.dirty && !CUT.sure){ CUT.sure = true; const b = $('#cclose'); b.classList.add('warn'); b.innerHTML = 'Verwerfen?';
+    setTimeout(() => { if(CUT && CUT.sure){ CUT.sure = false; b.classList.remove('warn'); b.innerHTML = IC.x; } }, 3000); return; }
+  $('#cvid')?.pause(); CUT = null; const el = $('#cut'); el.hidden = true; el.innerHTML = ''; document.body.style.overflow = '';
+}
+async function cutSave(){
+  const v = CUT.v, r1 = x => Math.round(x * 10) / 10;
+  const sections = CUT.secs.map((s, i) => {
+    const o = {id:s.id, name:s.skip ? '' : cutName(s).trim(), start:r1(s.start), end:r1(cutEnd(i))};
+    if(s.skip) o.skip = true; return o; });
+  const btn = $('#csave'); btn.disabled = true;
+  try{ await saveMeta(v, {sections}); CUT.dirty = false; cutClose(); render();
+    const n = sections.filter(x => !x.skip).length;
+    island(n ? `${n} Übung${n > 1 ? 'en' : ''} gesichert` : 'Abschnitte entfernt'); }
+  catch(e){ btn.disabled = false; island('Nicht gesichert: ' + e.message, true); }
+}
+function cutChanged(){ CUT.dirty = true; cutDraw(); }
+function cutDraw(){ if(!CUT) return; cutTrack(); cutList(); cutInfo(); }
+function cutTrack(){
+  const D = CUT.dur || 1, ss = CUT.secs;
+  $('#ctrack').innerHTML = `<div class="cseg off" style="width:${(ss.length ? ss[0].start : D) / D * 100}%"></div>` +
+    ss.map((s, i) => `<div class="cseg ${i === CUT.sel ? 'sel' : ''} ${s.skip ? 'off' : ''}" style="width:${(cutEnd(i) - s.start) / D * 100}%;${s.skip ? '' : 'background:' + CUTCOL[i % CUTCOL.length]}"></div>`).join('');
+  $('#cmarks').innerHTML = ss.map((s, i) => `<div class="cmk ${i === CUT.sel ? 'sel' : ''}" data-m="${i}" style="left:${s.start / D * 100}%"></div>`).join('');
+  $('#ctdur').textContent = CUT.dur ? f1(CUT.dur).replace(/,\d$/, '') : '';
+}
+function cutList(){
+  const ss = CUT.secs;
+  $('#clist').innerHTML = ss.length ? ss.map((s, i) => `<div class="csec ${i === CUT.sel ? 'sel' : ''} ${s.skip ? 'skip' : ''}" data-i="${i}">
+      <i class="cdot" style="background:${s.skip ? 'var(--surface-3)' : CUTCOL[i % CUTCOL.length]}"></i>
+      <div><input value="${esc(s.skip ? 'Kein Übungsteil' : cutName(s))}" placeholder="Name der Übung" data-name="${i}" ${s.skip ? 'disabled' : ''} autocomplete="off" enterkeyhint="done">
+        <span class="t">${f1(s.start)} – ${f1(cutEnd(i))} · ${(cutEnd(i) - s.start).toFixed(1).replace('.', ',')} s</span></div>
+      <button class="cmini press ${CUT.loop === i ? 'on' : ''}" data-loop="${i}" aria-label="In Schleife abspielen">${IC.loop}</button>
+      <button class="cmini press" data-del="${i}" aria-label="Markierung entfernen">${IC.x}</button></div>`).join('') +
+      `<div class="muted" style="padding:8px 10px 6px;font-size:12px">Tipp auf einen Abschnitt, um ihn auszuwählen und mit ±0,5 s zu verschieben. Langes Drücken schaltet «Kein Übungsteil» um, etwa für ein Outro.</div>`
+    : `<div class="cempty">Noch keine Abschnitte.<br>Spiel das Video ab und tippe unten auf «Hier beginnt eine Übung», sobald eine neue Übung anfängt. Was vor der ersten Markierung liegt, zählt nicht als Übung.</div>`;
+}
+function cutInfo(){
+  if(!CUT) return; const vid = $('#cvid'), t = vid?.currentTime || 0, D = CUT.dur || 1;
+  const i = cutAt(t), s = CUT.secs[i];
+  const n = s ? (s.skip ? 'Kein Übungsteil' : cutName(s) || 'Ohne Namen') : CUT.secs.length ? 'Vor der ersten Markierung' : '';
+  const tag = $('#ctag'); tag.hidden = !n; tag.innerHTML = `<i style="background:${s && !s.skip ? CUTCOL[i % CUTCOL.length] : 'var(--text-3)'}"></i>${esc(n)}`;
+  $('#cloopt').hidden = CUT.loop < 0;
+  $('#ctcur').textContent = f1(t);
+  $('#cph').style.left = Math.min(100, t / D * 100) + '%';
+  const playing = vid && !vid.paused; if($('#cplay').dataset.p !== String(playing)){ $('#cplay').dataset.p = playing; $('#cplay').innerHTML = playing ? IC.pause : IC.play; }
+  const near = !CUT.dur || CUT.secs.some(x => Math.abs(x.start - t) < .4) || t >= CUT.dur - .4;
+  $('#cmark').disabled = near;
+  $('#chint').textContent = CUT.sel >= 0 && CUT.secs[CUT.sel] ? `Markierung bei ${f1(CUT.secs[CUT.sel].start)} ausgewählt – ±0,5 s verschiebt sie` : '';
+}
+function cutSeek(t){ const vid = $('#cvid'); if(vid) vid.currentTime = Math.max(0, Math.min(CUT.dur || 0, t)); cutInfo(); }
+function cutMove(i, t){
+  const ss = CUT.secs, lo = i ? ss[i - 1].start + .5 : 0, hi = i < ss.length - 1 ? ss[i + 1].start - .5 : CUT.dur - .5;
+  ss[i].start = Math.round(Math.max(lo, Math.min(hi, t)) * 10) / 10; cutSeek(ss[i].start); cutChanged();
+}
+function cutNudge(d){ if(CUT.sel >= 0) cutMove(CUT.sel, CUT.secs[CUT.sel].start + d); else cutSeek(($('#cvid')?.currentTime || 0) + d); }
+function cutMark(){
+  const t = Math.round(($('#cvid')?.currentTime || 0) * 10) / 10;
+  if(!CUT.dur || CUT.secs.some(x => Math.abs(x.start - t) < .4) || t >= CUT.dur - .4) return;
+  const s = {id:Math.random().toString(36).slice(2, 8), start:t, name:'', skip:false, auto:true};
+  CUT.secs.push(s); cutSorted(); CUT.sel = CUT.secs.indexOf(s); navigator.vibrate?.(12); cutChanged();
+}
+function cutTimeline(){
+  const tl = $('#ctl'); let drag = null;
+  const at = e => { const r = tl.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (CUT.dur || 0); };
+  tl.addEventListener('pointerdown', e => { if(!CUT.dur) return; const mk = e.target.closest('.cmk');
+    if(mk){ CUT.sel = +mk.dataset.m; drag = 'mark'; $('#cvid').pause(); } else { drag = 'seek'; if(CUT.sel >= 0){ CUT.sel = -1; cutTrack(); cutList(); } }
+    tl.setPointerCapture(e.pointerId); drag === 'mark' ? cutMove(CUT.sel, at(e)) : cutSeek(at(e)); });
+  tl.addEventListener('pointermove', e => { if(!drag) return; drag === 'mark' ? cutMove(CUT.sel, at(e)) : cutSeek(at(e)); });
+  ['pointerup', 'pointercancel'].forEach(ev => tl.addEventListener(ev, () => { drag = null; }));
+}
+function cutListEvents(){
+  const list = $('#clist'); let lp = null, long = false;
+  list.addEventListener('click', e => {
+    if(long){ long = false; return; }
+    const row = e.target.closest('.csec'); if(!row) return; const i = +row.dataset.i, s = CUT.secs[i];
+    if(e.target.closest('[data-del]')){ CUT.secs.splice(i, 1); CUT.sel = -1; if(CUT.loop === i) CUT.loop = -1; else if(CUT.loop > i) CUT.loop--; cutChanged(); return; }
+    if(e.target.closest('[data-loop]')){ CUT.loop = CUT.loop === i ? -1 : i; if(CUT.loop >= 0){ cutSeek(s.start); $('#cvid').play().catch(() => {}); } cutDraw(); return; }
+    if(e.target.matches('input')){ if(CUT.sel !== i){ CUT.sel = i; cutTrack(); row.parentNode.querySelectorAll('.csec').forEach(r => r.classList.toggle('sel', r === row)); } return; }
+    CUT.sel = CUT.sel === i ? -1 : i; cutSeek(s.start); cutDraw();
+  });
+  list.addEventListener('input', e => { const i = e.target.dataset.name; if(i == null) return; const s = CUT.secs[+i]; s.name = e.target.value; s.auto = false; CUT.dirty = true; cutInfo(); });
+  list.addEventListener('keydown', e => { if(e.key === 'Enter' && e.target.matches('input')){ e.preventDefault(); e.target.blur(); } });
+  // Namen der anderen automatisch benannten Abschnitte nachführen, sobald ein Feld verlassen wird
+  list.addEventListener('focusout', e => { if(e.target.matches('input')) setTimeout(() => { if(CUT && !list.contains(document.activeElement)) cutList(); }, 0); });
+  list.addEventListener('pointerdown', e => { const row = e.target.closest('.csec'); if(!row || e.target.closest('button,input')) return; long = false;
+    lp = setTimeout(() => { long = true; const s = CUT.secs[+row.dataset.i]; s.skip = !s.skip; navigator.vibrate?.(12); cutChanged(); }, 500); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => list.addEventListener(ev, () => clearTimeout(lp)));
+}
+function cutKey(e){
+  if(e.key === 'Escape'){ cutClose(); return; }
+  if(e.key === ' '){ e.preventDefault(); $('#cplay').click(); }
+  else if(e.key === 'm' || e.key === 'Enter'){ e.preventDefault(); cutMark(); }
+  else if(e.key === 'ArrowLeft' || e.key === 'ArrowRight'){ e.preventDefault(); cutNudge((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? .1 : .5)); }
 }
 
 /* ─── Trainingsmodus ─── */
@@ -573,7 +747,8 @@ function drawW(){
   }
   const e = t.ex[W.i], v = e.v ? V(e.v) : null;
   const next = W.set < e.sets ? `Danach Satz ${W.set + 1}` : t.ex[W.i + 1] ? `Danach ${exTitle(t.ex[W.i + 1])}` : 'Danach fertig';
-  const keepVid = e.v && $('#wvid')?.dataset.v === e.v ? $('#wvid') : null;
+  const sec = e.v ? secOf(e.v, e.s) : null, vkey = e.v ? keyOf(e.v, sec ? e.s : null) : '';
+  const keepVid = e.v && $('#wvid')?.dataset.v === vkey ? $('#wvid') : null;
   $('#work').innerHTML = `<div class="wbar"><button class="icon-btn press" id="wquit" aria-label="Training beenden">${IC.x}</button>
       <div class="mid">Übung ${W.i + 1} von ${t.ex.length}</div><button class="pill pill-dark press" id="wskip">Überspringen</button></div>
     <div class="prog">${t.ex.map((x, j) => `<i class="${j < W.i ? 'd' : j === W.i ? 'c' : ''}"></i>`).join('')}</div>
@@ -586,8 +761,8 @@ function drawW(){
   const stage = $('#wstage');
   if(keepVid) stage.prepend(keepVid);
   else if(!e.v) stage.insertAdjacentHTML('afterbegin', `<div class="freeex">${esc(e.name || 'Übung')}</div>`);
-  else if(v){ const vid = document.createElement('video'); vid.id = 'wvid'; vid.dataset.v = e.v; Object.assign(vid, {loop:true, playsInline:true, controls:true});
-    vid.poster = thumbs.get(e.v)?.src || ''; stage.prepend(vid); tempLink(e.v).then(u => setupVideo(vid, u)).catch(() => {}); }
+  else if(v){ const vid = document.createElement('video'); vid.id = 'wvid'; vid.dataset.v = vkey; Object.assign(vid, {loop:true, playsInline:true, controls:true});
+    vid.poster = (thumbs.get(vkey) || thumbs.get(e.v))?.src || ''; stage.prepend(vid); clipTo(vid, sec); tempLink(e.v).then(u => setupVideo(vid, u + (sec ? '#t=' + sec.start : ''))).catch(() => {}); }
   $('#wquit').onclick = () => stopWork(false);
   $('#wskip').onclick = () => { clearInterval(timer); W.i++; W.set = 1; W.rest = 0; W.run = null; drawW(); };
   $('#wdone').onclick = finishSet;
@@ -601,6 +776,14 @@ function finishSet(){
   if(e.rest > 0 && W.i < W.t.ex.length){ W.rest = e.rest; drawW();
     timer = setInterval(() => { W.rest--; const r = $('#rn'); if(r) r.textContent = W.rest; if(W.rest <= 0){ clearInterval(timer); beep(); drawW(); } }, 1000); }
   else { W.rest = 0; drawW(); }
+}
+/* Nur einen Abschnitt in Schleife zeigen */
+function clipTo(vid, sec){
+  if(!sec) return;
+  vid.addEventListener('loadedmetadata', () => { vid.currentTime = sec.start; }, {once:true});
+  vid.addEventListener('timeupdate', () => { const t = vid.currentTime;
+    if(t >= sec.end - .05 || t < sec.start - .3){ vid.currentTime = sec.start; if(vid.paused && t >= sec.end - .05) vid.play().catch(() => {}); } });
+  vid.addEventListener('ended', () => { vid.currentTime = sec.start; vid.play().catch(() => {}); });
 }
 let actx = null;
 function beep(){ try{ actx = actx || new AudioContext(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 880; g.gain.setValueAtTime(.15, actx.currentTime);
@@ -631,7 +814,9 @@ fitScreen(); addEventListener('resize', fitScreen); addEventListener('orientatio
 
 document.addEventListener('keydown', e => {
   if(e.target.closest('input,textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if(e.key === 'Escape' && CUT){ cutKey(e); return; }
   if(e.key === 'Escape'){ if($('#sheet').classList.contains('open')) closeSheet(); return; }
+  if(CUT){ cutKey(e); return; }
   if(W){ if(e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); ($('#rskip') || $('#wdone') || $('#wfin'))?.click(); } return; }
   if(e.key === 't'){ openT = null; go('training'); } else if(e.key === 's') go('sammlung'); else if(e.key === 'n'){ e.preventDefault(); openCapture(); }
   else if(e.key === '/' && view === 'sammlung'){ e.preventDefault(); $('#search').focus(); }
@@ -640,7 +825,7 @@ document.addEventListener('keydown', e => {
 /* ─── Vorschau bei langem Drücken (Sammlung, Trainings, Auswahl, Eingang) ─── */
 {
   let timer = null, start = null, open = false, suppress = false;
-  const target = el => el.closest('.vb')?.dataset.v || el.closest('[data-th]')?.dataset.th || '';
+  const target = el => splitKey(el.closest('.vb')?.dataset.v || el.closest('[data-th]')?.dataset.th || '')[0];
   const show = name => {
     const v = V(name); if(!v) return;
     open = true; suppress = true; navigator.vibrate?.(10);

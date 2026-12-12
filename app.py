@@ -214,6 +214,41 @@ def make_thumb(video: Path) -> bool:
     return False
 
 
+def section_thumb_name(video: Path, sec: dict) -> str:
+    return f"{video.stem}.s{int(round(float(sec.get('start', 0)) * 10))}.jpg"
+
+
+def section_thumbs(video: Path) -> list:
+    pre = video.stem + ".s"
+    return [p for p in video.parent.iterdir() if p.name.startswith(pre) and p.suffix == ".jpg" and p.name[len(pre):-4].isdigit()]
+
+
+def make_section_thumbs(video: Path, meta: dict) -> dict:
+    """Ein Vorschaubild pro Abschnitt (Übung in einem Video mit mehreren Übungen). Alte werden entfernt."""
+    want = {}
+    for sec in meta.get("sections") or []:
+        if not sec.get("skip") and sec.get("id"):
+            want[sec["id"]] = (sec, section_thumb_name(video, sec))
+    names = {n for _, n in want.values()}
+    for p in section_thumbs(video):
+        if p.name not in names:
+            p.unlink(missing_ok=True)
+    out = {}
+    for sid, (sec, name) in want.items():
+        dest = video.parent / name
+        if not dest.exists() and FFMPEG:
+            start, end = float(sec.get("start", 0)), float(sec.get("end") or 0)
+            ss = start + (min(0.8, (end - start) / 3) if end > start else 0.5)
+            try:
+                subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-ss", f"{ss:.2f}", "-i", str(video), "-frames:v", "1",
+                                "-vf", "scale=480:-2", "-q:v", "5", str(dest)], capture_output=True, timeout=60)
+            except Exception as ex:
+                print("Abschnitt-Vorschaubild fehlgeschlagen:", video.name, ex)
+        if dest.exists():
+            out[sid] = name
+    return out
+
+
 def video_codec(video: Path) -> str:
     """Video-Codec laut ffmpeg, z. B. «h264» oder «vp9»."""
     if not FFMPEG:
@@ -394,6 +429,9 @@ def scan_library(root: Path):
             "tags": tags,
             "index": m.get("index"),
             "thumb": thumb_of(f).name if thumb_of(f).exists() else "",
+            "sections": m.get("sections") or [],
+            "sthumbs": {sid: n for sid, n in ((s.get("id"), section_thumb_name(f, s)) for s in (m.get("sections") or []) if not s.get("skip"))
+                        if (f.parent / n).exists()},
             "mtime": f.stat().st_mtime,
         })
     videos.sort(key=lambda v: v["mtime"], reverse=True)
@@ -404,7 +442,7 @@ def scan_library(root: Path):
 
 def write_index(root: Path, videos: list):
     """reel-index.json für die Web-App – nur schreiben, wenn sich etwas geändert hat."""
-    keep = ("name", "title", "uploader", "uploader_name", "url", "caption", "note", "added", "duration", "tags", "thumb", "index")
+    keep = ("name", "title", "uploader", "uploader_name", "url", "caption", "note", "added", "duration", "tags", "thumb", "index", "sections", "sthumbs")
     items = [{k: v[k] for k in keep} for v in videos]
     path = root / INDEX_FILE
     try:
@@ -493,7 +531,7 @@ def api_delete():
         abort(400)
     side, th = sidecar(video), thumb_of(video)
     trash(video)
-    for extra in (side, th):
+    for extra in (side, th, *section_thumbs(video)):
         if extra.exists():
             trash(extra)
     return jsonify(ok=True)
@@ -628,6 +666,10 @@ def background_loop():
             for f in vdir(root).iterdir():
                 if f.suffix.lower() in VIDEO_EXT and not thumb_of(f).exists():
                     make_thumb(f)
+                if f.suffix.lower() in VIDEO_EXT and sidecar(f).exists():
+                    m = read_meta(f)
+                    if m.get("sections") or section_thumbs(f):
+                        make_section_thumbs(f, m)
             for f in sorted(vdir(root).iterdir()):
                 if f.suffix.lower() in VIDEO_EXT and read_meta(f).get("codec") != "h264" and sidecar(f).exists():
                     if video_codec(f) != "h264":
