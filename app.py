@@ -12,6 +12,7 @@ Oberfläche: http://localhost:5055 (öffnet sich automatisch)
 
 import datetime
 import json
+import re
 import os
 import platform
 import shutil
@@ -213,6 +214,44 @@ def make_thumb(video: Path) -> bool:
     return False
 
 
+def video_codec(video: Path) -> str:
+    """Video-Codec laut ffmpeg, z. B. «h264» oder «vp9»."""
+    if not FFMPEG:
+        return ""
+    r = subprocess.run([FFMPEG, "-hide_banner", "-i", str(video)], capture_output=True, text=True, timeout=60)
+    m = re.search(r"Video:\s*(\w+)", r.stderr)
+    return m.group(1) if m else ""
+
+
+def ensure_h264(video: Path) -> bool:
+    """Nicht-H.264-Videos (VP9, AV1 …) in H.264/AAC umwandeln, damit sie auf dem iPhone laufen.
+    Ergebnis wird in der .json vermerkt, damit nicht jedes Mal neu geprüft wird."""
+    meta = read_meta(video)
+    if meta.get("codec") == "h264" or not FFMPEG:
+        return True
+    codec = video_codec(video)
+    if codec in ("h264", ""):
+        if codec and sidecar(video).exists():
+            meta["codec"] = codec
+            write_meta(video, meta)
+        return True
+    print("Wandle um:", video.name, codec, "→ h264")
+    tmp = video.with_name("." + video.stem + ".h264.mp4")
+    r = subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", str(video), "-map", "0:v:0", "-map", "0:a:0?",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(tmp)],
+                       capture_output=True, text=True, timeout=900)
+    if r.returncode or not tmp.exists() or tmp.stat().st_size == 0:
+        print("Umwandeln fehlgeschlagen:", video.name, r.stderr.strip()[:300])
+        tmp.unlink(missing_ok=True)
+        return False
+    os.replace(tmp, video)
+    if sidecar(video).exists():
+        meta["codec"] = "h264"
+        write_meta(video, meta)
+    return True
+
+
 def title_of(meta: dict, uploader: str) -> str:
     """Eigener Titel, sonst erste Zeile der Caption, sonst «Video von @account»."""
     if meta.get("title"):
@@ -282,7 +321,9 @@ def run_job(job_id: str, url: str, tags: list, note: str):
         # «channel» ist bei Instagram der Handle, «uploader_id» nur eine Nummer
         "outtmpl": str(target / "%(upload_date)s_%(channel,uploader_id)s_%(id)s.%(ext)s"),
         # Instagram liefert meist fertige MP4 mit Ton ("b"); sonst zusammenführen
-        "format": "b/bv*+ba" if FFMPEG else "b",
+        "format": "bv*+ba/b" if FFMPEG else "b",
+        # H.264 (avc1) und AAC bevorzugen – VP9 kann das iPhone nicht abspielen
+        "format_sort": ["vcodec:h264", "acodec:aac", "ext:mp4"],
         "merge_output_format": "mp4",
         "restrictfilenames": True,
     })
@@ -300,6 +341,7 @@ def run_job(job_id: str, url: str, tags: list, note: str):
                 fp = Path(d.get("filepath") or d.get("_filename") or "")
                 if not fp.exists():
                     continue
+                ensure_h264(fp)
                 make_thumb(fp)
                 write_meta(fp, {
                     "url": url,
@@ -586,6 +628,12 @@ def background_loop():
             for f in vdir(root).iterdir():
                 if f.suffix.lower() in VIDEO_EXT and not thumb_of(f).exists():
                     make_thumb(f)
+            for f in sorted(vdir(root).iterdir()):
+                if f.suffix.lower() in VIDEO_EXT and read_meta(f).get("codec") != "h264" and sidecar(f).exists():
+                    if video_codec(f) != "h264":
+                        ensure_h264(f)
+                        break          # eines pro Durchgang, damit Downloads nicht warten
+                    ensure_h264(f)     # nur vermerken
             refresh_library(root)
         except Exception as ex:
             print("Hintergrund:", ex)

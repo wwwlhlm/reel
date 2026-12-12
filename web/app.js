@@ -218,7 +218,7 @@ async function saveTrainings(){
 
 /* ═══════════ Ansichten ═══════════ */
 let view = 'training', openT = null, tagF = null, q = '';
-function go(v){ if(v !== 'sammlung' && selMode){ selMode = false; picked.clear(); document.body.classList.remove('selecting'); } view = v; $('#v-training').hidden = v !== 'training'; $('#v-sammlung').hidden = v !== 'sammlung';
+function go(v){ if(v !== 'training') document.body.classList.remove('tdetail'); if(v !== 'sammlung' && selMode){ selMode = false; picked.clear(); document.body.classList.remove('selecting'); } view = v; $('#v-training').hidden = v !== 'training'; $('#v-sammlung').hidden = v !== 'sammlung';
   document.querySelectorAll('.dock-item').forEach(b => b.dataset.go === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   render(); scrollTo(0, 0); }
 function render(){ if(!auth) return; view === 'training' ? drawT() : drawS(); updateBadge(); }
@@ -241,6 +241,7 @@ const lastOf = t => (t.log || []).at(-1)?.date;
 
 function drawT(){
   $('#tview').classList.toggle('detail', !!openT);
+  document.body.classList.toggle('tdetail', !!openT && view === 'training');
   if(!openT){
     $('#tview').innerHTML = `<header class="head"><div class="t"><div class="sub">${trainings.length ? trainings.length + ' Training' + (trainings.length > 1 ? 's' : '') : 'Noch keine Trainings'}</div><h1>Training</h1></div></header>
     ${trainings.map((t, i) => `<div class="card tcard" style="animation-delay:${i*40}ms">
