@@ -271,7 +271,7 @@ function drawT(){
       ${exThumb(e)}
       <button class="exmain" data-toggle aria-expanded="${open}"><span class="nm">${title}</span><span class="sum">${esc(sum)}</span></button>
       <div class="order"><button data-m="-1" aria-label="Nach oben" ${i ? '' : 'disabled'}>↑</button><button data-m="1" aria-label="Nach unten" ${i < t.ex.length - 1 ? '' : 'disabled'}>↓</button></div>
-      ${open ? `<div class="exedit">
+      <div class="exwrap"><div><div class="exedit">
         ${e.v ? '' : `<input class="exname" data-name="${i}" value="${esc(e.name || '')}" placeholder="Name der Übung" aria-label="Name der Übung">`}
         <div class="steps">
           <div class="step"><button data-k="sets" data-d="-1" aria-label="Weniger Sätze">−</button><span>${e.sets}<small>×</small></span><button data-k="sets" data-d="1" aria-label="Mehr Sätze">+</button></div>
@@ -279,7 +279,7 @@ function drawT(){
           <div class="unit"><button data-mode="wdh" aria-pressed="${e.mode === 'wdh'}">Wdh.</button><button data-mode="zeit" aria-pressed="${e.mode === 'zeit'}">Zeit</button></div>
           <div class="step"><button data-k="rest" data-d="-1" aria-label="Kürzere Pause">−</button><span>${e.rest}<small>s Pause</small></span><button data-k="rest" data-d="1" aria-label="Längere Pause">+</button></div>
         </div>
-        <button class="exdel" data-m="x">Aus dem Training entfernen</button></div>` : ''}
+        <button class="exdel" data-m="x">Aus dem Training entfernen</button></div></div></div>
     </div>`; }).join('') || '<div class="card empty">Noch keine Übungen.<br>Füg welche aus deiner Sammlung hinzu.</div>'}
     <div class="addrow"><button class="newt press" id="addex">+ Aus der Sammlung</button><button class="newt press" id="addfree">+ Ohne Video</button></div>
     <button class="newt press" id="tdel" style="border-color:transparent;color:var(--text-3)">Training löschen</button>
@@ -294,7 +294,10 @@ function drawT(){
     if(e.target.closest('#tdel')){ confirmSheet(`«${t.name}» löschen?`, 'Das Training verschwindet auf allen Geräten. Die Videos bleiben.', 'Löschen', () => {
       trainings = trainings.filter(x => x !== t); trDeleted.add(t.id); trDirty.delete(t.id); clearTimeout(trT); trT = setTimeout(saveTrainings, 100); openT = null; drawT(); }); return; }
     const row = e.target.closest('.ex'); if(!row) return; const i = +row.dataset.i, ex = t.ex[i];
-    if(e.target.closest('[data-toggle]')){ openEx = openEx === i ? -1 : i; const y = scrollY; drawT(); scrollTo(0, y); return; }
+    if(e.target.closest('[data-toggle]')){ openEx = openEx === i ? -1 : i;
+      // ohne Neuzeichnen umschalten, damit Auf- und Zuklappen weich animiert
+      document.querySelectorAll('#tview .ex').forEach(c => { const on = +c.dataset.i === openEx; c.classList.toggle('open', on); c.querySelector('[data-toggle]').setAttribute('aria-expanded', on); });
+      return; }
     const st = e.target.closest('[data-k]'), md = e.target.closest('[data-mode]'), mv = e.target.closest('[data-m]');
     if(st){ const k = st.dataset.k, d = +st.dataset.d, step = k === 'sets' ? 1 : k === 'rest' ? 15 : ex.mode === 'zeit' ? 5 : 1; ex[k] = Math.max(k === 'rest' ? 0 : 1, ex[k] + d * step); }
     else if(md){ if(ex.mode !== md.dataset.mode){ ex.mode = md.dataset.mode; ex.val = ex.mode === 'zeit' ? 30 : 10; } }

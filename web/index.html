@@ -69,17 +69,25 @@ svg{display:block}
 .newt{height:48px;border-radius:16px;border:1px dashed var(--border-2);color:var(--text-2);font-size:14px;width:100%}
 .newt:hover{color:var(--text);border-color:var(--text-3)}
 .tname{font-size:28px;font-weight:500;letter-spacing:-.4px;line-height:1.15;background:none;border:0;outline:0;width:100%;padding:0 4px}
-.ex{display:grid;grid-template-columns:80px minmax(0,1fr) auto;gap:0 12px;align-items:center;padding:0 10px 0 0;border-radius:18px;overflow:hidden}
-.ex>.thumb{grid-row:1;width:80px;height:80px;aspect-ratio:auto;border-radius:0;align-self:start}
-.ex>.thumb.letter{font-size:28px}
-.ex .exmain{padding:8px 0}
+.ex{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:0 14px;align-items:center;padding:0 10px 0 0;border-radius:20px;overflow:hidden;transition:background-color .3s}
+.ex>.thumb{grid-row:1;width:96px;height:96px;aspect-ratio:auto;border-radius:20px 0 0 20px;align-self:start}
+.ex>.thumb.letter{font-size:32px}
+.ex .exmain{padding:10px 0;align-self:stretch;justify-content:center}
+.ex .exmain .nm{font-size:15px}
+.ex.open{background:var(--surface-2)}
+.exwrap{grid-column:1/-1;display:grid;grid-template-rows:0fr;transition:grid-template-rows .5s var(--spring)}
+.exwrap>div{overflow:hidden;min-height:0}
+.ex.open .exwrap{grid-template-rows:1fr}
+.exwrap .exedit{opacity:0;transform:translateY(-6px);transition:opacity .2s,transform .45s var(--spring)}
+.ex.open .exwrap .exedit{opacity:1;transform:none;transition-delay:.06s}
 .exmain{display:flex;flex-direction:column;gap:2px;text-align:left;min-width:0;padding:4px 0}
 .exmain .nm{font-size:14px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .exmain .sum{font-size:13px;color:var(--accent);font-variant-numeric:tabular-nums}
 .ex .order{flex-direction:row;gap:4px}
 .ex .order button{width:32px;height:32px}
 .ex .order button:disabled{opacity:.25;cursor:default}
-.exedit{grid-column:1/-1;display:flex;flex-direction:column;gap:10px;padding:12px 2px 12px 12px;border-top:1px solid var(--border)}
+.exedit{display:flex;flex-direction:column;gap:10px;padding:14px 4px 14px 14px}
+.ex.open .exedit .step,.ex.open .exedit .unit{background:var(--surface)}
 .exedit .steps{margin:0;gap:6px}
 .exedit .step button{width:30px;height:30px}
 .exedit .step span{min-width:44px}
