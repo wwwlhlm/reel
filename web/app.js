@@ -599,6 +599,17 @@ function fitScreen(){
   document.documentElement.classList.toggle('fit', on);
   if(on){ document.documentElement.style.setProperty('--sh', sh + 'px'); document.documentElement.style.setProperty('--gap', Math.max(0, sh - innerHeight) + 'px'); }
 }
+/* iOS rechnet den sichtbaren Bereich erst nach einem Scroll richtig – beim Öffnen und Zurückkehren einmal kurz anstossen */
+function nudgeViewport(){
+  if(!document.documentElement.classList.contains('fit')) return;
+  const b = document.body, prev = b.style.minHeight;
+  b.style.minHeight = 'calc(100vh + 4px)';
+  requestAnimationFrame(() => { const y = scrollY; scrollTo(0, y + 2);
+    requestAnimationFrame(() => { scrollTo(0, y); b.style.minHeight = prev; fitScreen(); }); });
+}
+addEventListener('load', () => setTimeout(nudgeViewport, 50));
+addEventListener('pageshow', () => setTimeout(nudgeViewport, 50));
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') setTimeout(nudgeViewport, 50); });
 fitScreen(); addEventListener('resize', fitScreen); addEventListener('orientationchange', () => setTimeout(fitScreen, 300));
 
 document.addEventListener('keydown', e => {
