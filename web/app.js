@@ -312,7 +312,7 @@ function drawT(){
     </div>`; }).join('') || '<div class="card empty">Noch keine Übungen.<br>Füg welche aus deiner Sammlung hinzu.</div>'}
     <div class="addrow"><button class="newt press" id="addex">+ Aus der Sammlung</button><button class="newt press" id="addfree">+ Ohne Video</button></div>
     <button class="newt press" id="tdel" style="border-color:transparent;color:var(--text-3)">Training löschen</button>
-    ${t.ex.length ? `<div class="startbar"><button class="pill pill-white press startbtn" id="start">${IC.play}Training starten</button></div>` : ''}`;
+    ${t.ex.length ? `<div class="startbar"><button class="pill pill-white press startbtn" id="start">${IC.play}<span id="startlbl">${startLbl(t)}</span></button></div>` : ''}`;
   $('#tname').oninput = e => { t.name = e.target.value; trChanged(t.id); };
   document.querySelectorAll('.kgin').forEach(inp => {
     inp.onkeydown = e => { if(e.key === 'Enter'){ e.preventDefault(); inp.blur(); } };
@@ -321,7 +321,7 @@ function drawT(){
   document.querySelectorAll('.exname').forEach(inp => inp.oninput = e => { t.ex[+e.target.dataset.name].name = e.target.value; trChanged(t.id); });
   $('#tview').onclick = e => {
     if(e.target.closest('#tback')){ openT = null; drawT(); return; }
-    if(e.target.closest('#start')){ startWork(t); return; }
+    if(e.target.closest('#start')){ startWork(t, openEx); return; }
     if(e.target.closest('#addex')){ pickExercises(t); return; }
     if(e.target.closest('#addfree')){ freeExercise(t); return; }
     if(e.target.closest('#tdel')){ confirmSheet(`«${t.name}» löschen?`, 'Das Training verschwindet auf allen Geräten. Die Videos bleiben.', 'Löschen', () => {
@@ -330,6 +330,7 @@ function drawT(){
     if(e.target.closest('[data-toggle]')){ openEx = openEx === i ? -1 : i;
       // ohne Neuzeichnen umschalten, damit Auf- und Zuklappen weich animiert
       document.querySelectorAll('#tview .ex').forEach(c => { const on = +c.dataset.i === openEx; c.classList.toggle('open', on); c.querySelector('[data-toggle]').setAttribute('aria-expanded', on); });
+      if($('#startlbl')) $('#startlbl').textContent = startLbl(t);
       return; }
     const st = e.target.closest('[data-k]'), md = e.target.closest('[data-mode]'), mv = e.target.closest('[data-m]');
     if(st && st.dataset.k === 'kg'){ const kg = kgStep(ex.kg, +st.dataset.d); if(kg) ex.kg = kg; else delete ex.kg; }
@@ -341,6 +342,8 @@ function drawT(){
     trChanged(t.id); const y = scrollY; drawT(); scrollTo(0, y);
   };
 }
+// Aufgeklappte Übung: Training ab dort starten
+const startLbl = t => openEx > 0 && openEx < t.ex.length ? `Ab Übung ${openEx + 1} starten` : 'Training starten';
 function freeExercise(t){
   sheet('Übung ohne Video', `<input class="note" id="fname" style="min-height:0;height:48px" placeholder="z. B. Liegestütz, Seilspringen" autocomplete="off" enterkeyhint="done">
     <div class="opts2"><button class="chip on" data-m="wdh">Wiederholungen</button><button class="chip" data-m="zeit">Zeit</button></div>
@@ -749,11 +752,11 @@ function cutKey(e){
 
 /* ─── Trainingsmodus ─── */
 let W = null, timer = null, wake = null;
-async function startWork(t){
+async function startWork(t, from = 0){
   if(!t || !t.ex.length) return;
-  W = {t, i:0, set:1, rest:0, run:null, start:Date.now()}; $('#work').hidden = false; document.body.style.overflow = 'hidden';
+  W = {t, i:from > 0 && from < t.ex.length ? from : 0, set:1, rest:0, run:null, start:Date.now()}; $('#work').hidden = false; document.body.style.overflow = 'hidden';
   try{ wake = await navigator.wakeLock?.request('screen'); }catch{}
-  drawW(); t.ex.slice(0, 3).filter(e => e.v).forEach(e => tempLink(e.v).catch(() => {}));
+  drawW(); t.ex.slice(W.i, W.i + 3).filter(e => e.v).forEach(e => tempLink(e.v).catch(() => {}));
 }
 function stopWork(save){
   clearInterval(timer);
