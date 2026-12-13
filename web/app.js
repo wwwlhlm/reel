@@ -849,21 +849,23 @@ document.addEventListener('keydown', e => {
 /* ─── Vorschau bei langem Drücken (Sammlung, Trainings, Auswahl, Eingang) ─── */
 {
   let timer = null, start = null, open = false, suppress = false;
-  const target = el => splitKey(el.closest('.vb')?.dataset.v || el.closest('[data-th]')?.dataset.th || '')[0];
-  const show = name => {
-    const v = V(name); if(!v) return;
+  const target = el => el.closest('.vb')?.dataset.v || el.closest('[data-th]')?.dataset.th || '';
+  const show = key => {
+    const [name, sid] = splitKey(key), v = V(name); if(!v) return;
+    const sec = secOf(name, sid);   // Übung aus einem aufgeteilten Video: nur diesen Abschnitt zeigen
     open = true; suppress = true; navigator.vibrate?.(10);
     const o = $('#peek'); o.hidden = false;
-    o.innerHTML = `<div class="peekbox"><video id="peekvid" playsinline loop poster="${thumbs.get(name)?.src || ''}"></video>
-      <div class="peekmeta"><b>${esc(v.title)}</b><span>@${esc(v.uploader)}${v.tags.length ? ' · ' + esc(v.tags.join(', ')) : ''}</span></div></div>`;
+    o.innerHTML = `<div class="peekbox"><video id="peekvid" playsinline loop poster="${(thumbs.get(key) || thumbs.get(name))?.src || ''}"></video>
+      <div class="peekmeta"><b>${esc(sec?.name || v.title)}</b><span>@${esc(v.uploader)}${v.tags.length ? ' · ' + esc(v.tags.join(', ')) : ''}</span></div></div>`;
     requestAnimationFrame(() => o.classList.add('on'));
-    tempLink(name).then(u => { const el = $('#peekvid'); if(el && open) setupVideo(el, u); }).catch(() => {});
+    clipTo($('#peekvid'), sec);
+    tempLink(name).then(u => { const el = $('#peekvid'); if(el && open) setupVideo(el, u + (sec ? '#t=' + sec.start : '')); }).catch(() => {});
   };
   const hide = () => { clearTimeout(timer); timer = null; if(!open) return; open = false;
     const o = $('#peek'); o.classList.remove('on'); const vid = $('#peekvid'); vid?.pause();
     setTimeout(() => { if(!open){ o.hidden = true; o.innerHTML = ''; } }, 200); };
   document.addEventListener('pointerdown', e => {
-    if(e.button > 0 || W) return; const name = target(e.target); if(!name || !V(name)) return;
+    if(e.button > 0 || W || CUT) return; const name = target(e.target); if(!name || !V(splitKey(name)[0])) return;
     start = {x:e.clientX, y:e.clientY}; clearTimeout(timer);
     timer = setTimeout(() => show(name), 420);
   });
