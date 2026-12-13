@@ -170,7 +170,9 @@ const keyOf = (name, id) => id ? name + '#' + id : name;
 const splitKey = k => { const i = k.indexOf('#'); return i < 0 ? [k, null] : [k.slice(0, i), k.slice(i + 1)]; };
 /* «Video» oder dessen Übungen einzeln – so landen sie im Training */
 const expand = name => { const ss = secsOf(V(name)); return ss.length ? ss.map(s => keyOf(name, s.id)) : [name]; };
-const exFromKey = k => { const [v, s] = splitKey(k); return s ? {v, s, ...presetFor(v)} : {v, ...presetFor(v)}; };
+// Gewicht: zuletzt verwendetes für dieselbe Übung übernehmen
+const lastKg = (v, s) => { let kg = 0; trainings.forEach(t => t.ex.forEach(e => { if(e.v === v && (e.s || null) === (s || null) && e.kg) kg = e.kg; })); return kg; };
+const exFromKey = k => { const [v, s] = splitKey(k), kg = lastKg(v, s); return {v, ...(s ? {s} : {}), ...presetFor(v), ...(kg ? {kg} : {})}; };
 async function loadQueue(){
   const es = await listFolder('/warteliste');
   return (await Promise.all(es.map(async e => { try{ return {...JSON.parse((await download(e.path_lower)).text), file:e.path_lower, rev:e.rev}; }
@@ -238,7 +240,8 @@ async function saveTrainings(){
 
 /* ═══════════ Ansichten ═══════════ */
 let openEx = -1;
-let view = 'training', openT = null, tagF = null, q = '';
+let view = 'training', openT = null, q = '';
+const tagFs = new Set();
 function go(v){ if(v !== 'training') document.body.classList.remove('tdetail'); if(v !== 'sammlung' && selMode){ selMode = false; picked.clear(); document.body.classList.remove('selecting'); } view = v; $('#v-training').hidden = v !== 'training'; $('#v-sammlung').hidden = v !== 'sammlung';
   document.querySelectorAll('.dock-item').forEach(b => b.dataset.go === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   render(); scrollTo(0, 0); }
@@ -256,6 +259,11 @@ $('#scrim').onclick = closeSheet; $('#sheet').addEventListener('click', e => { i
 /* ─── Training ─── */
 const mins = t => Math.max(1, Math.round(t.ex.reduce((s, e) => s + e.sets * ((e.mode === 'zeit' ? e.val : e.val * 4) + e.rest), 0) / 60));
 const amount = e => e.mode === 'zeit' ? (e.val >= 60 && e.val % 60 === 0 ? `${e.val/60} min` : `${e.val} s`) : `${e.val} Wdh.`;
+const kgTxt = kg => String(kg).replace('.', ',') + ' kg';
+const KG = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 44, 48];   // übliche Kettlebell- und Hantelgewichte
+const kgStep = (kg, d) => { kg = kg || 0;
+  if(d > 0) return KG.find(x => x > kg) ?? kg + 4;
+  const lower = [...KG].reverse().find(x => x < kg); return kg > 48 ? kg - 4 : lower ?? 0; };
 const exTitle = e => e.v ? (secOf(e.v, e.s)?.name || V(e.v)?.title || 'Video fehlt') : (e.name || 'Übung');
 const exThumb = e => e.v ? thumb(secOf(e.v, e.s) ? keyOf(e.v, e.s) : e.v) : `<div class="thumb letter">${esc((e.name || 'Ü').trim().charAt(0).toUpperCase())}</div>`;
 const lastOf = t => (t.log || []).at(-1)?.date;
@@ -286,7 +294,7 @@ function drawT(){
       <input class="tname" id="tname" value="${esc(t.name)}" aria-label="Name des Trainings"></div>
     ${t.ex.map((e, i) => { const v = e.v ? V(e.v) : null, open = openEx === i;
       const title = e.v ? (v ? esc(exTitle(e) || 'Übung ohne Namen') : '<span style="color:var(--bad)">Video fehlt</span>') : esc(e.name || 'Übung ohne Namen');
-      const sum = `${e.sets} × ${amount(e)}${e.rest ? ` · ${e.rest} s Pause` : ''}`;
+      const sum = `${e.sets} × ${amount(e)}${e.kg ? ` · ${kgTxt(e.kg)}` : ''}${e.rest ? ` · ${e.rest} s Pause` : ''}`;
       return `<div class="card ex ${open ? 'open' : ''}" data-i="${i}">
       ${exThumb(e)}
       <button class="exmain" data-toggle aria-expanded="${open}"><span class="nm">${title}</span><span class="sum">${esc(sum)}</span></button>
@@ -298,6 +306,7 @@ function drawT(){
           <div class="step"><button data-k="val" data-d="-1" aria-label="Weniger">−</button><span>${e.val}<small>${e.mode === 'zeit' ? 's' : 'Wdh.'}</small></span><button data-k="val" data-d="1" aria-label="Mehr">+</button></div>
           <div class="unit"><button data-mode="wdh" aria-pressed="${e.mode === 'wdh'}">Wdh.</button><button data-mode="zeit" aria-pressed="${e.mode === 'zeit'}">Zeit</button></div>
           <div class="step"><button data-k="rest" data-d="-1" aria-label="Kürzere Pause">−</button><span>${e.rest}<small>s Pause</small></span><button data-k="rest" data-d="1" aria-label="Längere Pause">+</button></div>
+          <div class="step kg"><button data-k="kg" data-d="-1" aria-label="Weniger Gewicht" ${e.kg ? '' : 'disabled'}>−</button><label><input class="kgin" data-kg="${i}" value="${e.kg ? String(e.kg).replace('.', ',') : ''}" placeholder="–" inputmode="decimal" enterkeyhint="done" aria-label="Gewicht in kg"><small>kg</small></label><button data-k="kg" data-d="1" aria-label="Mehr Gewicht">+</button></div>
         </div>
         <button class="exdel" data-m="x">Aus dem Training entfernen</button></div></div></div>
     </div>`; }).join('') || '<div class="card empty">Noch keine Übungen.<br>Füg welche aus deiner Sammlung hinzu.</div>'}
@@ -305,6 +314,10 @@ function drawT(){
     <button class="newt press" id="tdel" style="border-color:transparent;color:var(--text-3)">Training löschen</button>
     ${t.ex.length ? `<div class="startbar"><button class="pill pill-white press startbtn" id="start">${IC.play}Training starten</button></div>` : ''}`;
   $('#tname').oninput = e => { t.name = e.target.value; trChanged(t.id); };
+  document.querySelectorAll('.kgin').forEach(inp => {
+    inp.onkeydown = e => { if(e.key === 'Enter'){ e.preventDefault(); inp.blur(); } };
+    inp.onchange = () => { const ex = t.ex[+inp.dataset.kg], n = Math.round(parseFloat(inp.value.replace(',', '.')) * 2) / 2;
+      if(n > 0 && n < 500) ex.kg = n; else delete ex.kg; trChanged(t.id); const y = scrollY; drawT(); scrollTo(0, y); }; });
   document.querySelectorAll('.exname').forEach(inp => inp.oninput = e => { t.ex[+e.target.dataset.name].name = e.target.value; trChanged(t.id); });
   $('#tview').onclick = e => {
     if(e.target.closest('#tback')){ openT = null; drawT(); return; }
@@ -319,7 +332,8 @@ function drawT(){
       document.querySelectorAll('#tview .ex').forEach(c => { const on = +c.dataset.i === openEx; c.classList.toggle('open', on); c.querySelector('[data-toggle]').setAttribute('aria-expanded', on); });
       return; }
     const st = e.target.closest('[data-k]'), md = e.target.closest('[data-mode]'), mv = e.target.closest('[data-m]');
-    if(st){ const k = st.dataset.k, d = +st.dataset.d, step = k === 'sets' ? 1 : k === 'rest' ? 15 : ex.mode === 'zeit' ? 5 : 1; ex[k] = Math.max(k === 'rest' ? 0 : 1, ex[k] + d * step); }
+    if(st && st.dataset.k === 'kg'){ const kg = kgStep(ex.kg, +st.dataset.d); if(kg) ex.kg = kg; else delete ex.kg; }
+    else if(st){ const k = st.dataset.k, d = +st.dataset.d, step = k === 'sets' ? 1 : k === 'rest' ? 15 : ex.mode === 'zeit' ? 5 : 1; ex[k] = Math.max(k === 'rest' ? 0 : 1, ex[k] + d * step); }
     else if(md){ if(ex.mode !== md.dataset.mode){ ex.mode = md.dataset.mode; ex.val = ex.mode === 'zeit' ? 30 : 10; } }
     else if(mv){ if(mv.dataset.m === 'x'){ t.ex.splice(i, 1); openEx = -1; }
       else { const j = i + +mv.dataset.m; if(j < 0 || j >= t.ex.length) return; [t.ex[i], t.ex[j]] = [t.ex[j], t.ex[i]]; if(openEx === i) openEx = j; else if(openEx === j) openEx = i; } }
@@ -352,16 +366,17 @@ function pickExercises(t){
     if(!ss.length) return [{k:v.name, t:v.title, extra:''}];
     const hit = pq ? ss.filter(x => (x.name || '').toLowerCase().includes(pq)) : [];   // Suche trifft eine Übung: nur diese zeigen
     return (hit.length ? hit : ss).map(x => ({k:keyOf(v.name, x.id), t:x.name || v.title, extra:secLen(x)})); });
-  const draw = () => { const list = items(); $('#pempty').hidden = list.length > 0; $('#pick').innerHTML = list.map(x => `<button data-v="${esc(x.k)}" class="${sel.has(x.k) ? 'on' : ''}">${thumb(x.k, x.extra)}<span>${esc(x.t)}</span></button>`).join(''); };
+  const draw = () => { const vs = videos.filter(match), base = videos.filter(v => !pq || match({...v, tags:[...pf, ...v.tags]}));
+    $('#pchips').innerHTML = tagChips(tags, pf, base.length, vs);
+    const list = items(); $('#pempty').hidden = list.length > 0; $('#pick').innerHTML = list.map(x => `<button data-v="${esc(x.k)}" class="${sel.has(x.k) ? 'on' : ''}">${thumb(x.k, x.extra)}<span>${esc(x.t)}</span></button>`).join(''); };
   sheet('Übungen wählen', `<div class="pickhead"><input class="searchbox" id="psearch" type="search" placeholder="Suchen" aria-label="Übungen suchen" autocomplete="off">
-    <div class="chips" id="pchips"><button class="chip on" data-t="">Alle</button>${tags.map(([g]) => `<button class="chip" data-t="${esc(g)}">${esc(g)}</button>`).join('')}</div></div>
+    <div class="chips" id="pchips"></div></div>
     <div class="pick" id="pick"></div><p class="muted" id="pempty" hidden style="margin:0;text-align:center">Nichts gefunden.</p>
     <div class="pickfoot"><button class="pill pill-white big press" id="pickok" disabled>Hinzufügen</button></div>`);
   $('#psearch').oninput = e => { pq = e.target.value.trim().toLowerCase(); draw(); };
   draw();
   $('#pchips').onclick = e => { const b = e.target.closest('.chip'); if(!b) return; const g = b.dataset.t;
-    if(!g) pf.clear(); else pf.has(g) ? pf.delete(g) : pf.add(g);
-    $('#pchips').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.t ? pf.has(c.dataset.t) : !pf.size)); draw(); };
+    if(!g) pf.clear(); else pf.has(g) ? pf.delete(g) : pf.add(g); draw(); };
   $('#pick').onclick = e => { const b = e.target.closest('button'); if(!b) return; const n = b.dataset.v; sel.has(n) ? sel.delete(n) : sel.add(n); b.classList.toggle('on', sel.has(n));
     const ok = $('#pickok'); ok.disabled = !sel.size; ok.textContent = sel.size ? `${sel.size} hinzufügen` : 'Hinzufügen'; };
   $('#pickok').onclick = () => { sel.forEach(k => t.ex.push(exFromKey(k))); trChanged(t.id); closeSheet(); drawT(); island(`${sel.size} Übung${sel.size > 1 ? 'en' : ''} hinzugefügt`); };
@@ -399,11 +414,12 @@ function addToTraining(names, done){
 /* ─── Sammlung ─── */
 function tagCounts(){ const n = {}; videos.forEach(v => v.tags.forEach(t => n[t] = (n[t] || 0) + 1)); return Object.entries(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); }
 function drawS(){
-  const tags = tagCounts(); if(tagF && !tags.some(x => x[0] === tagF)) tagF = null;
+  const tags = tagCounts(); [...tagFs].forEach(t => { if(!tags.some(x => x[0] === t)) tagFs.delete(t); });
   $('#sSub').textContent = `${videos.length} Videos`;
-  $('#chips').innerHTML = `<button class="chip press ${tagF ? '' : 'on'}" data-t="">Alle <span class="c">${videos.length}</span></button>` +
-    tags.map(([t, c]) => `<button class="chip press ${t === tagF ? 'on' : ''}" data-t="${esc(t)}">${esc(t)} <span class="c">${c}</span></button>`).join('');
-  const list = videos.filter(v => (!tagF || v.tags.includes(tagF)) && (!q || [v.title, v.note, v.uploader, v.caption, v.tags.join(' ')].join(' ').toLowerCase().includes(q)));
+  const base = videos.filter(v => !q || [v.title, v.note, v.uploader, v.caption, v.tags.join(' ')].join(' ').toLowerCase().includes(q));
+  const list = base.filter(v => [...tagFs].every(t => v.tags.includes(t)));
+  $('#chips').innerHTML = tagChips(tags, tagFs, base.length, list);
+  if(tagFs.size || q) $('#sSub').textContent = `${list.length} von ${videos.length} Videos`;
   $('#selbtn').textContent = selMode ? 'Fertig' : 'Auswählen';
   document.body.classList.toggle('selecting', selMode);
   $('#grid').innerHTML = list.map((v, i) => `<button class="vb press ${picked.has(v.name) ? 'picked' : ''}" data-v="${esc(v.name)}" style="animation-delay:${selMode ? 0 : Math.min(i, 12) * 25}ms">
@@ -422,7 +438,15 @@ function setSel(on){ selMode = on; if(!on) picked.clear(); drawS(); }
 $('#selbtn').onclick = () => setSel(!selMode);
 $('#selcancel').onclick = () => setSel(false);
 $('#seladd').onclick = () => addToTraining([...picked], t => { setSel(false); openT = t.id; go('training'); });
-$('#chips').addEventListener('click', e => { const b = e.target.closest('.chip'); if(b){ tagF = b.dataset.t || null; drawS(); } });
+$('#chips').addEventListener('click', e => { const b = e.target.closest('.chip'); if(!b) return; const t = b.dataset.t;
+  if(!t) tagFs.clear(); else tagFs.has(t) ? tagFs.delete(t) : tagFs.add(t); drawS(); });
+/* Tag-Filter: gewählte Tags gelten zusammen (Kraft + Kettlebell = beides).
+   Die übrigen Tags zeigen, wie viele Videos übrig blieben – Tags ohne Treffer verschwinden. */
+function tagChips(tags, sel, total, list){
+  return `<button class="chip press ${sel.size ? '' : 'on'}" data-t="">Alle <span class="c">${total}</span></button>` +
+    tags.map(([t]) => { const on = sel.has(t), n = on ? list.length : list.filter(v => v.tags.includes(t)).length;
+      return on || n ? `<button class="chip press ${on ? 'on' : ''}" data-t="${esc(t)}" aria-pressed="${on}">${esc(t)}${on ? '' : ` <span class="c">${n}</span>`}</button>` : ''; }).join('');
+}
 $('#search').addEventListener('input', e => { q = e.target.value.trim().toLowerCase(); drawS(); });
 $('#grid').addEventListener('click', e => { const b = e.target.closest('.vb'); if(!b) return;
   if(!selMode){ openVideo(b.dataset.v); return; }
@@ -755,7 +779,7 @@ function drawW(){
     <div class="wstage" id="wstage">
       ${W.rest > 0 ? `<div class="rest"><span class="label">Pause</span><span class="n" id="rn">${W.rest}</span><button class="pill pill-dark press" id="rskip" style="margin-top:10px">Weiter</button></div>` : ''}</div>
     <div class="wpanel"><div class="nm">${esc(exTitle(e))}${v?.note ? ` · ${esc(v.note)}` : ''}</div>
-      <div class="big"><span id="amt">${W.run != null ? W.run + ' s' : amount(e)}</span><small>Satz ${W.set} von ${e.sets}</small></div>
+      <div class="big"><span id="amt">${W.run != null ? W.run + ' s' : amount(e)}</span><small>${e.kg ? kgTxt(e.kg) + ' · ' : ''}Satz ${W.set} von ${e.sets}</small></div>
       <div class="row">${e.mode === 'zeit' && W.run == null ? `<button class="pill pill-dark press" id="wtime">Timer starten</button>` : ''}<button class="pill pill-white press" id="wdone">Satz erledigt</button></div>
       <div class="next">${esc(next)}</div></div>`;
   const stage = $('#wstage');
