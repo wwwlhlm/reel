@@ -194,7 +194,8 @@ svg{display:block}
 .scrim{position:fixed;inset:0;background:rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .35s;z-index:70}
 .scrim.open{opacity:1;pointer-events:auto}
 .sheet{position:fixed;left:50%;bottom:0;z-index:71;width:min(520px,100%);max-height:92vh;display:flex;flex-direction:column;background:var(--surface);border-radius:24px 24px 0 0;padding:0 18px calc(env(safe-area-inset-bottom) + 18px);transform:translate(-50%,105%);visibility:hidden;transition:transform .5s var(--spring),visibility 0s .5s;box-shadow:0 -10px 40px rgba(0,0,0,.4)}
-.sheet.open{transform:translate(-50%,0);visibility:visible;transition:transform .5s var(--spring),visibility 0s}
+.sheet.open{transform:translate(-50%,var(--dy,0px));visibility:visible;transition:transform .5s var(--spring),visibility 0s}
+.sheet.drag,.scrim.drag{transition:none!important}
 .grab{padding:10px 0 4px}
 .grab::before{content:"";display:block;width:40px;height:5px;margin:0 auto;border-radius:3px;background:var(--border-2)}
 .sh-head{display:flex;align-items:center;gap:8px;margin:8px 0 14px;min-height:36px}
@@ -256,7 +257,7 @@ svg{display:block}
 .fit .dock-wrap{bottom:auto;top:calc(var(--sh) - 78px - env(safe-area-inset-bottom));padding-bottom:0}
 .fit .work,.fit .scrim{bottom:auto;height:var(--sh)}
 .fit .sheet{bottom:auto;top:var(--sh);max-height:calc(var(--sh) * .92);transform:translate(-50%,5%)}
-.fit .sheet.open{transform:translate(-50%,-100%)}
+.fit .sheet.open{transform:translate(-50%,calc(-100% + var(--dy,0px)))}
 .fit .startbar{bottom:calc(env(safe-area-inset-bottom) + 92px - var(--gap,0px))}
 
 /* Trainingsmodus */

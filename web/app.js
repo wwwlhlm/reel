@@ -254,6 +254,33 @@ function sheet(title, body){
 }
 function closeSheet(){ $('#sheet').classList.remove('open'); $('#scrim').classList.remove('open'); document.body.style.overflow = '';
   const vid = $('#sheet video'); if(vid){ vid.pause(); } }
+/* Blatt nach unten wischen zum Schliessen: am Griff jederzeit, sonst wenn der Inhalt ganz oben ist */
+(() => {
+  const sh = $('#sheet'), scrim = $('#scrim'); let st = null;
+  const scroller = el => { for(; el && el !== sh; el = el.parentElement){ if(el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el; } return null; };
+  sh.addEventListener('touchstart', e => {
+    if(!sh.classList.contains('open') || e.touches.length > 1 || e.target.closest('input,textarea,.chips,.ctl')) return;
+    const t = e.touches[0], sc = scroller(e.target);
+    st = {y:t.clientY, x:t.clientX, time:Date.now(), grab:!!e.target.closest('.grab'), sc, dir:null, dy:0};
+  }, {passive:true});
+  sh.addEventListener('touchmove', e => {
+    if(!st) return; const t = e.touches[0], dy = t.clientY - st.y, dx = t.clientX - st.x;
+    if(!st.dir){ if(Math.abs(dy) < 6 && Math.abs(dx) < 6) return;
+      st.dir = Math.abs(dy) > Math.abs(dx) && dy > 0 && (st.grab || !st.sc || st.sc.scrollTop <= 0) ? 'down' : 'none';
+      if(st.dir === 'down'){ sh.classList.add('drag'); scrim.classList.add('drag'); st.y = t.clientY; } }
+    if(st.dir !== 'down') return;
+    e.preventDefault(); st.dy = Math.max(0, t.clientY - st.y);
+    sh.style.setProperty('--dy', st.dy + 'px'); scrim.style.opacity = Math.max(0, 1 - st.dy / sh.offsetHeight);
+  }, {passive:false});
+  const end = () => {
+    if(!st) return; const s = st; st = null; if(s.dir !== 'down') return;
+    sh.classList.remove('drag'); scrim.classList.remove('drag'); scrim.style.opacity = '';
+    const fast = s.dy / Math.max(1, Date.now() - s.time) > .5;
+    if(s.dy > Math.min(140, sh.offsetHeight * .3) || (fast && s.dy > 30)){ closeSheet(); setTimeout(() => sh.style.removeProperty('--dy'), 500); }
+    else sh.style.removeProperty('--dy');
+  };
+  sh.addEventListener('touchend', end); sh.addEventListener('touchcancel', end);
+})();
 $('#scrim').onclick = closeSheet; $('#sheet').addEventListener('click', e => { if(e.target.closest('[data-close]')) closeSheet(); });
 
 /* ─── Training ─── */
