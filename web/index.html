@@ -81,13 +81,13 @@ svg{display:block}
 .ex.open .exmain .nm[data-rename]{text-decoration-color:var(--text-3);cursor:text}
 .ex .order{transition:opacity .2s}
 .ex.open .order{opacity:0;pointer-events:none}
-.exmove{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;font-size:13px;color:var(--text-3)}
-.exmove button{padding:4px 0;color:var(--text-2)}
+.exmove{display:flex;flex-wrap:wrap;align-items:center;gap:0 18px;padding:0 10px;font-size:13px;color:var(--text-3)}
+.exmove button{padding:10px 0;color:var(--text-2)}
 .exmove button:hover{color:var(--text)}
 .exmove button:disabled{opacity:.35;cursor:default}
 .exmove .exdel{margin-left:auto;color:var(--text-3)}
 .exmove .exdel:hover{color:var(--bad)}
-.exmain.editing .exname{flex:none;width:100%;display:block;font:inherit;font-size:15px;line-height:1.3;color:var(--text);background:none;border:0;outline:0;padding:0;margin:0;resize:none;overflow-y:auto;scrollbar-width:none;border-radius:0;box-shadow:0 1px 0 var(--accent);-webkit-appearance:none}
+.exmain.editing .exname{flex:none;width:100%;display:block;font:inherit;font-size:15px;line-height:1.3;color:var(--text);background:none;border:0;outline:0;padding:0;margin:0;resize:none;overflow:hidden;border-radius:0;box-shadow:inset 0 -1px 0 var(--accent);padding-bottom:4px;-webkit-appearance:none;caret-color:var(--accent)}
 .exwrap{grid-column:1/-1;display:grid;grid-template-rows:0fr;transition:grid-template-rows .5s var(--spring)}
 .exwrap>div{overflow:hidden;min-height:0}
 .ex.open .exwrap{grid-template-rows:1fr}
@@ -99,9 +99,18 @@ svg{display:block}
 .ex .order{flex-direction:row;gap:4px}
 .ex .order button{width:32px;height:32px}
 .ex .order button:disabled{opacity:.25;cursor:default}
-.exedit{display:flex;flex-direction:column;gap:10px;padding:12px 0 8px 8px}
+/* Aufgeklappt: überall derselbe Abstand wie um das Vorschaubild – Bild, Regler und Kartenrand fluchten */
+.exedit{display:flex;flex-direction:column;gap:2px;padding:var(--inset) 0 0;margin-right:calc(var(--inset) - 10px);container-type:inline-size}
 .ex.open .exedit .step,.ex.open .exedit .unit{background:var(--surface)}
-.exedit .steps{margin:0;gap:6px}
+.exedit .steps{margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--inset)}
+.exedit .unit{grid-column:1/-1;display:flex;border-radius:calc(20px - var(--inset))}
+.exedit .unit button{flex:1}
+.exedit .step{justify-content:space-between;border-radius:calc(20px - var(--inset))}
+.exedit .step span,.exedit .step label{flex:1}
+@container (min-width:600px){
+  .exedit .steps{grid-template-columns:minmax(0,1.1fr) repeat(4,minmax(0,1fr))}
+  .exedit .unit{grid-column:auto}
+}
 .exedit .step button{width:30px;height:30px}
 .exedit .step span{min-width:44px}
 .exedit .unit button{height:30px}

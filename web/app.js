@@ -366,9 +366,9 @@ function drawT(){
       <div class="order"><button data-m="-1" aria-label="Nach oben" ${i ? '' : 'disabled'}>↑</button><button data-m="1" aria-label="Nach unten" ${i < t.ex.length - 1 ? '' : 'disabled'}>↓</button></div>
       <div class="exwrap"><div><div class="exedit">
         <div class="steps">
+          <div class="unit"><button data-mode="wdh" aria-pressed="${e.mode === 'wdh'}">Wdh.</button><button data-mode="zeit" aria-pressed="${e.mode === 'zeit'}">Zeit</button></div>
           <div class="step"><button data-k="sets" data-d="-1" aria-label="Weniger Sätze">−</button><span>${e.sets}<small>×</small></span><button data-k="sets" data-d="1" aria-label="Mehr Sätze">+</button></div>
           <div class="step"><button data-k="val" data-d="-1" aria-label="Weniger">−</button><span>${e.val}<small>${e.mode === 'zeit' ? 's' : 'Wdh.'}</small></span><button data-k="val" data-d="1" aria-label="Mehr">+</button></div>
-          <div class="unit"><button data-mode="wdh" aria-pressed="${e.mode === 'wdh'}">Wdh.</button><button data-mode="zeit" aria-pressed="${e.mode === 'zeit'}">Zeit</button></div>
           <div class="step"><button data-k="rest" data-d="-1" aria-label="Kürzere Pause">−</button><span>${e.rest}<small>s Pause</small></span><button data-k="rest" data-d="1" aria-label="Längere Pause">+</button></div>
           <div class="step kg"><button data-k="kg" data-d="-1" aria-label="Weniger Gewicht" ${e.kg ? '' : 'disabled'}>−</button><label><input class="kgin" data-kg="${i}" value="${e.kg ? String(e.kg).replace('.', ',') : ''}" placeholder="–" inputmode="decimal" enterkeyhint="done" aria-label="Gewicht in kg"><small>kg</small></label><button data-k="kg" data-d="1" aria-label="Mehr Gewicht">+</button></div>
         </div>
@@ -413,13 +413,15 @@ function drawT(){
    Video-Übungen: Name gilt fürs Video bzw. den Abschnitt, also überall gleich. */
 function renameEx(t, row, ex){
   // Gleiche Schrift und Zeilenhöhe wie der Titel, damit beim Umschalten nichts springt
-  const main = row.querySelector('.exmain'), sum = main.querySelector('.sum').outerHTML, h0 = main.querySelector('.nm').offsetHeight;
+  const main = row.querySelector('.exmain'), sum = main.querySelector('.sum').outerHTML;
+  const top = main.querySelector('.nm').getBoundingClientRect().top - main.getBoundingClientRect().top;
   const box = document.createElement('div'); box.className = 'exmain editing';
   box.innerHTML = `<textarea class="exname" rows="1" placeholder="${ex.v && !secOf(ex.v, ex.s) ? 'Leer = Titel aus der Caption' : 'Name der Übung'}" aria-label="Name der Übung" enterkeyhint="done" autocomplete="off" spellcheck="false"></textarea>${sum}`;
   const inp = box.querySelector('textarea'); inp.value = ex.v ? exTitle(ex) : ex.name || '';
+  // Erste Zeile bleibt, wo sie war; das Feld wächst nach unten und zeigt den ganzen Text
+  box.style.justifyContent = 'flex-start'; box.style.paddingTop = top + 'px';
   main.replaceWith(box);
-  // höchstens so hoch wie der Titel vorher – längerer Text scrollt im Feld
-  const fit = () => { inp.style.height = '0'; inp.style.height = Math.min(inp.scrollHeight, Math.max(h0, 20)) + 'px'; };
+  const fit = () => { inp.style.height = '0'; inp.style.height = inp.scrollHeight + 'px'; };
   fit(); inp.oninput = fit; inp.focus({preventScroll:true}); inp.select();
   let done = false;
   const redraw = () => { const y = scrollY; drawT(); scrollTo(0, y); };
