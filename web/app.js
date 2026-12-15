@@ -327,7 +327,8 @@ function drawT(){
       <button class="exmain" data-toggle aria-expanded="${open}"><span class="nm">${title}</span><span class="sum">${esc(sum)}</span></button>
       <div class="order"><button data-m="-1" aria-label="Nach oben" ${i ? '' : 'disabled'}>↑</button><button data-m="1" aria-label="Nach unten" ${i < t.ex.length - 1 ? '' : 'disabled'}>↓</button></div>
       <div class="exwrap"><div><div class="exedit">
-        ${e.v ? '' : `<input class="exname" data-name="${i}" value="${esc(e.name || '')}" placeholder="Name der Übung" aria-label="Name der Übung">`}
+        ${e.v && !v ? '' : `<input class="exname" data-name="${i}" value="${esc(e.v ? exTitle(e) : e.name || '')}" placeholder="${e.v && !secOf(e.v, e.s) ? 'Leer = Titel aus der Caption' : 'Name der Übung'}" aria-label="Name der Übung" enterkeyhint="done" autocomplete="off">
+        ${e.v ? '<div class="exhint">Gilt überall, wo diese Übung vorkommt – auch in der Sammlung</div>' : ''}`}
         <div class="steps">
           <div class="step"><button data-k="sets" data-d="-1" aria-label="Weniger Sätze">−</button><span>${e.sets}<small>×</small></span><button data-k="sets" data-d="1" aria-label="Mehr Sätze">+</button></div>
           <div class="step"><button data-k="val" data-d="-1" aria-label="Weniger">−</button><span>${e.val}<small>${e.mode === 'zeit' ? 's' : 'Wdh.'}</small></span><button data-k="val" data-d="1" aria-label="Mehr">+</button></div>
@@ -345,7 +346,18 @@ function drawT(){
     inp.onkeydown = e => { if(e.key === 'Enter'){ e.preventDefault(); inp.blur(); } };
     inp.onchange = () => { const ex = t.ex[+inp.dataset.kg], n = Math.round(parseFloat(inp.value.replace(',', '.')) * 2) / 2;
       if(n > 0 && n < 500) ex.kg = n; else delete ex.kg; trChanged(t.id); const y = scrollY; drawT(); scrollTo(0, y); }; });
-  document.querySelectorAll('.exname').forEach(inp => inp.oninput = e => { t.ex[+e.target.dataset.name].name = e.target.value; trChanged(t.id); });
+  document.querySelectorAll('.exname').forEach(inp => {
+    const ex = t.ex[+inp.dataset.name], nm = inp.closest('.ex').querySelector('.nm');
+    inp.onkeydown = e => { if(e.key === 'Enter'){ e.preventDefault(); inp.blur(); } };
+    inp.oninput = () => { nm.textContent = inp.value || 'Übung ohne Namen'; if(!ex.v){ ex.name = inp.value; trChanged(t.id); } };
+    // Video-Übung: Name im Video (bzw. im Abschnitt) speichern, damit er überall gleich heisst
+    inp.onchange = async () => { if(!ex.v) return; const v = V(ex.v); if(!v) return; const val = inp.value.trim();
+      try{
+        if(secOf(ex.v, ex.s)) await saveMeta(v, {sections:v.sections.map(x => x.id === ex.s ? {...x, name:val} : x)});
+        else await saveMeta(v, {title:val});
+        nm.textContent = exTitle(ex) || 'Übung ohne Namen'; if(!val) inp.value = exTitle(ex);
+      }catch(err){ island('Name nicht gesichert: ' + err.message, true); } };
+  });
   $('#tview').onclick = e => {
     if(e.target.closest('#tback')){ openT = null; drawT(); return; }
     if(e.target.closest('#start')){ startWork(t, openEx); return; }
