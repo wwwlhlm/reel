@@ -16,7 +16,7 @@
 <style>
 :root{--bg:#1a1a1a;--surface:#262626;--surface-2:#2f2f2f;--surface-3:#383838;--border:#333;--border-2:#444;
   --text:#ececec;--text-2:#a0a0a0;--text-3:#6b6b6b;--accent:#FD939F;--accent-bg:rgba(253,147,159,.12);--good:#81c784;--bad:#e57373;
-  --r:20px;--font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --r:20px;--pad:10px;--ri:calc(var(--r) - var(--pad));--font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
   --spring:cubic-bezier(.32,.72,0,1);--pop:cubic-bezier(.34,1.56,.64,1);color-scheme:dark}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html{background:var(--bg);height:100%}
@@ -57,21 +57,24 @@ svg{display:block}
 .status button{margin-left:auto;color:var(--text-2);font-size:12px}
 
 /* Training */
-.tcard{display:flex;flex-direction:column;gap:14px;animation:rise .45s var(--spring) backwards}
+.tcard{display:flex;flex-direction:column;gap:12px;animation:rise .45s var(--spring) backwards;padding:var(--pad)}
+.tcard>:not(.thumbs){padding-left:8px}.tcard>:last-child:not(.thumbs){padding-bottom:6px}
+.tcard .top{padding-top:6px;align-items:center}
 .tcard .top{display:flex;align-items:flex-start;gap:12px}
 .tcard .top>button:first-child{flex:1;text-align:left}
 .tcard .nm{font-size:17px;font-weight:500}
 .thumbs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
-.thumbs .thumb{border-radius:10px}
+.thumbs .thumb{border-radius:var(--ri)}
+.vb .thumb{border-radius:var(--ri)}
 .thumbs .more{background:var(--bg);color:var(--text-3);font-size:13px}
 .last{font-size:12px;color:var(--text-3);display:flex;align-items:center;gap:6px}
 .last::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--good)}
 .newt{height:48px;border-radius:16px;border:1px dashed var(--border-2);color:var(--text-2);font-size:14px;width:100%}
 .newt:hover{color:var(--text);border-color:var(--text-3)}
 .tname{font-size:28px;font-weight:500;letter-spacing:-.4px;line-height:1.15;background:none;border:0;outline:0;width:100%;padding:0 4px}
-.ex{--inset:6px;display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:0 14px;align-items:center;padding:var(--inset) 10px var(--inset) var(--inset);border-radius:20px;overflow:hidden;transition:background-color .3s}
+.ex{--inset:var(--pad);display:grid;grid-template-columns:88px minmax(0,1fr) auto;gap:0 14px;align-items:center;padding:var(--inset);border-radius:20px;overflow:hidden;transition:background-color .3s}
 /* Innenradius = Kartenradius − Abstand, damit die Rundungen parallel laufen */
-.ex>.thumb{grid-row:1;width:96px;height:96px;aspect-ratio:auto;border-radius:calc(20px - var(--inset));align-self:start}
+.ex>.thumb{grid-row:1;width:88px;height:88px;aspect-ratio:auto;border-radius:calc(20px - var(--inset));align-self:start}
 .ex>.thumb.letter{font-size:32px}
 .ex .exmain{padding:4px 0;align-self:stretch;justify-content:center}
 .ex .exmain .nm{font-size:15px}
@@ -81,12 +84,6 @@ svg{display:block}
 .ex.open .exmain .nm[data-rename]{text-decoration-color:var(--text-3);cursor:text}
 .ex .order{transition:opacity .2s}
 .ex.open .order{opacity:0;pointer-events:none}
-.exmove{display:flex;flex-wrap:wrap;align-items:center;gap:0 18px;padding:0 10px;font-size:13px;color:var(--text-3)}
-.exmove button{padding:10px 0;color:var(--text-2)}
-.exmove button:hover{color:var(--text)}
-.exmove button:disabled{opacity:.35;cursor:default}
-.exmove .exdel{margin-left:auto;color:var(--text-3)}
-.exmove .exdel:hover{color:var(--bad)}
 .exmain.editing .exname{flex:none;width:100%;display:block;font:inherit;font-size:15px;line-height:1.3;color:var(--text);background:none;border:0;outline:0;padding:0;margin:0;resize:none;overflow:hidden;border-radius:0;box-shadow:inset 0 -1px 0 var(--accent);padding-bottom:4px;-webkit-appearance:none;caret-color:var(--accent)}
 .exwrap{grid-column:1/-1;display:grid;grid-template-rows:0fr;transition:grid-template-rows .5s var(--spring)}
 .exwrap>div{overflow:hidden;min-height:0}
@@ -100,16 +97,18 @@ svg{display:block}
 .ex .order button{width:32px;height:32px}
 .ex .order button:disabled{opacity:.25;cursor:default}
 /* Aufgeklappt: überall derselbe Abstand wie um das Vorschaubild – Bild, Regler und Kartenrand fluchten */
-.exedit{display:flex;flex-direction:column;gap:2px;padding:var(--inset) 0 0;margin-right:calc(var(--inset) - 10px);container-type:inline-size}
-.ex.open .exedit .step,.ex.open .exedit .unit{background:var(--surface)}
+.exedit{display:flex;flex-direction:column;gap:var(--inset);padding:var(--inset) 0 0;container-type:inline-size}
+.ex.open .exedit .step{background:var(--surface)}
 .exedit .steps{margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--inset)}
-.exedit .unit{grid-column:1/-1;display:flex;border-radius:calc(20px - var(--inset))}
-.exedit .unit button{flex:1}
-.exedit .step{justify-content:space-between;border-radius:calc(20px - var(--inset))}
+.exedit .step{justify-content:space-between;border-radius:var(--ri)}
 .exedit .step span,.exedit .step label{flex:1}
-@container (min-width:600px){
-  .exedit .steps{grid-template-columns:minmax(0,1.1fr) repeat(4,minmax(0,1fr))}
-  .exedit .unit{grid-column:auto}
+@container (min-width:520px){ .exedit .steps{grid-template-columns:repeat(4,minmax(0,1fr))} }
+/* Eine Zeile: Wdh./Zeit, Favorit, Entfernen */
+.exbar{display:flex;align-items:center;gap:var(--inset)}
+.exbar .unit{border-radius:var(--ri);background:var(--surface)}
+.exbar .unit button{height:30px;padding:0 12px;border-radius:calc(var(--ri) - 3px)}
+.exbar .exdel{margin-left:auto;padding:8px 4px;font-size:13px;color:var(--text-3)}
+.exbar .exdel:hover{color:var(--bad)}  .exedit .unit{grid-column:auto}
 }
 .exedit .step button{width:30px;height:30px}
 .exedit .step span{min-width:44px}
@@ -188,7 +187,7 @@ svg{display:block}
 .chip-add:focus{border-style:solid;border-color:var(--accent);width:150px}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 @media (min-width:560px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
-.vb{background:var(--surface);border-radius:16px;padding:8px;text-align:left;display:flex;flex-direction:column;gap:8px;animation:rise .45s var(--spring) backwards}
+.vb{background:var(--surface);border-radius:var(--r);padding:var(--pad);text-align:left;display:flex;flex-direction:column;gap:8px;animation:rise .45s var(--spring) backwards}
 .vb:hover{background:var(--surface-2)}
 .len{position:absolute;right:6px;bottom:6px;font-size:11px;background:rgba(0,0,0,.6);padding:2px 6px;border-radius:6px;z-index:1}
 .vb .m{padding:0 4px 4px;font-size:13px;line-height:1.35;display:flex;flex-direction:column}
@@ -212,6 +211,17 @@ svg{display:block}
 .island.show{transform:translate(-50%,0);opacity:1;transition:transform .45s var(--spring),opacity .15s}
 .island button{margin:-2px -6px -2px 6px;height:26px;padding:0 10px;border-radius:999px;background:var(--surface-3);color:var(--text);font-size:13px;font-weight:500}
 .island:not(.show){pointer-events:none}
+.favbtn{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:var(--text-3);background:var(--surface);flex-shrink:0;transition:color .2s,background-color .2s,transform .35s var(--spring)}
+.favbtn .ico{width:17px;height:17px}
+.favbtn:active{transform:scale(.88);transition-duration:.08s}
+.favbtn.on{color:#111;background:var(--accent)}
+.favbtn.on .ico{fill:currentColor}
+.sh-head .favbtn{background:var(--surface-2)}
+.sh-head .favbtn.on{background:var(--accent)}
+.favb{position:absolute;right:6px;top:6px;z-index:1;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.6);color:var(--accent);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.favb .ico{width:12px;height:12px;fill:currentColor;stroke-width:1.5}
+.favchip .ico{width:14px;height:14px;margin-right:-1px}
+.favchip.on .ico{fill:currentColor}
 .island .dot{width:8px;height:8px;border-radius:50%;background:var(--good);flex-shrink:0}
 .scrim{position:fixed;inset:0;background:rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .35s;z-index:70}
 .scrim.open{opacity:1;pointer-events:auto}

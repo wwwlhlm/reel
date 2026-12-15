@@ -18,6 +18,7 @@ const IC = {
   list:'<svg class="ico" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7"/></svg>',
   plus:'<svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   pen:'<svg class="ico" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg>',
+  star:'<svg class="ico" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
   film:'<svg class="ico" viewBox="0 0 24 24" style="width:30%;height:30%;color:var(--text-3)"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 9.5v5l4-2.5z"/></svg>',
 };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
@@ -168,9 +169,15 @@ async function loadAll(){
 }
 function metaToVideo(name, m){
   return {title:m.title || titleOf(m), index:m.index, uploader:m.uploader || '', uploader_name:m.uploader_name || '', url:m.url || '', caption:m.caption || '',
-    note:m.note || '', added:m.added || '', duration:m.duration, tags:cleanTags(m.tags), sections:m.sections || []};
+    note:m.note || '', added:m.added || '', duration:m.duration, tags:cleanTags(m.tags), sections:m.sections || [], fav:!!m.fav};
 }
 /* Abschnitte: ein Video mit mehreren Übungen – jede Übung ist ein Zeitbereich */
+/* Favoriten: «★» ist im Filter ein besonderer Eintrag neben den Tags */
+const FAV = '__fav';
+const hasTag = (v, t) => t === FAV ? !!v.fav : v.tags.includes(t);
+const tagCountsFav = () => { const n = videos.filter(v => v.fav).length; return n ? [[FAV, n], ...tagCounts()] : tagCounts(); };
+async function toggleFav(v){ try{ await saveMeta(v, {fav:!v.fav}); island(v.fav ? 'Zu den Favoriten hinzugefügt' : 'Aus den Favoriten entfernt'); }
+  catch(e){ island('Nicht gespeichert: ' + e.message, true); } }
 const secsOf = v => (v?.sections || []).filter(s => !s.skip);
 const secOf = (name, id) => id ? (V(name)?.sections || []).find(s => s.id === id && !s.skip) : null;
 const keyOf = (name, id) => id ? name + '#' + id : name;
@@ -255,8 +262,8 @@ function go(v){ if(v !== 'training') document.body.classList.remove('tdetail'); 
 function render(){ if(!auth) return; view === 'training' ? drawT() : drawS(); updateBadge(); }
 $('#dock').addEventListener('click', e => { const b = e.target.closest('[data-go]'); if(!b) return; if(b.dataset.go === 'training') openT = null; go(b.dataset.go); });
 
-function sheet(title, body){
-  $('#sheetContent').innerHTML = `<div class="sh-head"><h2>${esc(title)}</h2><button class="icon-btn press" data-close aria-label="Schliessen">${IC.x}</button></div><div class="sh-body">${body}</div>`;
+function sheet(title, body, extra = ''){
+  $('#sheetContent').innerHTML = `<div class="sh-head"><h2>${esc(title)}</h2>${extra}<button class="icon-btn press" data-close aria-label="Schliessen">${IC.x}</button></div><div class="sh-body">${body}</div>`;
   $('#sheet').classList.add('open'); $('#scrim').classList.add('open'); document.body.style.overflow = 'hidden';
 }
 function closeSheet(){ $('#sheet').classList.remove('open'); $('#scrim').classList.remove('open'); document.body.style.overflow = '';
@@ -366,13 +373,13 @@ function drawT(){
       <div class="order"><button data-m="-1" aria-label="Nach oben" ${i ? '' : 'disabled'}>↑</button><button data-m="1" aria-label="Nach unten" ${i < t.ex.length - 1 ? '' : 'disabled'}>↓</button></div>
       <div class="exwrap"><div><div class="exedit">
         <div class="steps">
-          <div class="unit"><button data-mode="wdh" aria-pressed="${e.mode === 'wdh'}">Wdh.</button><button data-mode="zeit" aria-pressed="${e.mode === 'zeit'}">Zeit</button></div>
           <div class="step"><button data-k="sets" data-d="-1" aria-label="Weniger Sätze">−</button><span>${e.sets}<small>×</small></span><button data-k="sets" data-d="1" aria-label="Mehr Sätze">+</button></div>
           <div class="step"><button data-k="val" data-d="-1" aria-label="Weniger">−</button><span>${e.val}<small>${e.mode === 'zeit' ? 's' : 'Wdh.'}</small></span><button data-k="val" data-d="1" aria-label="Mehr">+</button></div>
           <div class="step"><button data-k="rest" data-d="-1" aria-label="Kürzere Pause">−</button><span>${e.rest}<small>s Pause</small></span><button data-k="rest" data-d="1" aria-label="Längere Pause">+</button></div>
           <div class="step kg"><button data-k="kg" data-d="-1" aria-label="Weniger Gewicht" ${e.kg ? '' : 'disabled'}>−</button><label><input class="kgin" data-kg="${i}" value="${e.kg ? String(e.kg).replace('.', ',') : ''}" placeholder="–" inputmode="decimal" enterkeyhint="done" aria-label="Gewicht in kg"><small>kg</small></label><button data-k="kg" data-d="1" aria-label="Mehr Gewicht">+</button></div>
         </div>
-        <div class="exmove"><button data-m="-1" ${i ? '' : 'disabled'}>↑ Nach oben</button><button data-m="1" ${i < t.ex.length - 1 ? '' : 'disabled'}>↓ Nach unten</button>
+        <div class="exbar"><div class="unit"><button data-mode="wdh" aria-pressed="${e.mode === 'wdh'}">Wdh.</button><button data-mode="zeit" aria-pressed="${e.mode === 'zeit'}">Zeit</button></div>
+          ${v ? `<button class="favbtn ${v.fav ? 'on' : ''}" data-fav aria-pressed="${v.fav}" aria-label="Favorit">${IC.star}</button>` : ''}
           <button class="exdel" data-m="x">Entfernen</button></div></div></div></div>
     </div>`; }).join('') || '<div class="card empty">Noch keine Übungen.<br>Füg welche aus deiner Sammlung hinzu.</div>'}
     <div class="addrow"><button class="newt press" id="addex">+ Aus der Sammlung</button><button class="newt press" id="addfree">+ Ohne Video</button></div>
@@ -392,6 +399,7 @@ function drawT(){
       trainings = trainings.filter(x => x !== t); trDeleted.add(t.id); trDirty.delete(t.id); clearTimeout(trT); trT = setTimeout(saveTrainings, 100); openT = null; drawT(); }); return; }
     const row = e.target.closest('.ex'); if(!row) return; const i = +row.dataset.i, ex = t.ex[i];
     if(e.target.closest('[data-rename]') && openEx === i){ renameEx(t, row, ex); return; }
+    if(e.target.closest('[data-fav]')){ const v = V(ex.v); if(v) toggleFav(v).then(() => { const b = row.querySelector('[data-fav]'); b.classList.toggle('on', v.fav); b.setAttribute('aria-pressed', v.fav); }); return; }
     if(e.target.closest('[data-toggle]')){ openEx = openEx === i ? -1 : i;
       // ohne Neuzeichnen umschalten, damit Auf- und Zuklappen weich animiert
       document.querySelectorAll('#tview .ex').forEach(c => { const on = +c.dataset.i === openEx; c.classList.toggle('open', on); c.querySelector('[data-toggle]').setAttribute('aria-expanded', on); });
@@ -455,15 +463,15 @@ function confirmSheet(title, text, label, fn){
 }
 function pickExercises(t){
   const sel = new Set(), pf = new Set();
-  const tags = tagCounts();
+  const tags = tagCountsFav();
   let pq = '';
-  const match = v => [...pf].every(g => v.tags.includes(g)) && (!pq || [v.title, v.note, v.uploader, v.caption, v.tags.join(' '), secsOf(v).map(x => x.name).join(' ')].join(' ').toLowerCase().includes(pq));
+  const match = v => [...pf].every(g => hasTag(v, g)) && (!pq || [v.title, v.note, v.uploader, v.caption, v.tags.join(' '), secsOf(v).map(x => x.name).join(' ')].join(' ').toLowerCase().includes(pq));
   // Videos mit Abschnitten erscheinen hier als einzelne Übungen
   const items = () => videos.filter(match).flatMap(v => { const ss = secsOf(v);
     if(!ss.length) return [{k:v.name, t:v.title, extra:''}];
     const hit = pq ? ss.filter(x => (x.name || '').toLowerCase().includes(pq)) : [];   // Suche trifft eine Übung: nur diese zeigen
     return (hit.length ? hit : ss).map(x => ({k:keyOf(v.name, x.id), t:x.name || v.title, extra:secLen(x)})); });
-  const draw = () => { const vs = videos.filter(match), base = videos.filter(v => !pq || match({...v, tags:[...pf, ...v.tags]}));
+  const draw = () => { const vs = videos.filter(match), base = videos.filter(v => !pq || match({...v, fav:true, tags:[...pf, ...v.tags]}));
     $('#pchips').innerHTML = tagChips(tags, pf, base.length, vs);
     const list = items(); $('#pempty').hidden = list.length > 0; $('#pick').innerHTML = list.map(x => `<button data-v="${esc(x.k)}" class="${sel.has(x.k) ? 'on' : ''}">${thumb(x.k, x.extra)}<span>${esc(x.t)}</span></button>`).join(''); };
   sheet('Übungen wählen', `<div class="pickhead"><input class="searchbox" id="psearch" type="search" placeholder="Suchen" aria-label="Übungen suchen" autocomplete="off">
@@ -511,16 +519,16 @@ function addToTraining(names, done){
 /* ─── Sammlung ─── */
 function tagCounts(){ const n = {}; videos.forEach(v => v.tags.forEach(t => n[t] = (n[t] || 0) + 1)); return Object.entries(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); }
 function drawS(){
-  const tags = tagCounts(); [...tagFs].forEach(t => { if(!tags.some(x => x[0] === t)) tagFs.delete(t); });
+  const tags = tagCountsFav(); [...tagFs].forEach(t => { if(!tags.some(x => x[0] === t)) tagFs.delete(t); });
   $('#sSub').textContent = `${videos.length} Videos`;
   const base = videos.filter(v => !q || [v.title, v.note, v.uploader, v.caption, v.tags.join(' ')].join(' ').toLowerCase().includes(q));
-  const list = base.filter(v => [...tagFs].every(t => v.tags.includes(t)));
+  const list = base.filter(v => [...tagFs].every(t => hasTag(v, t)));
   $('#chips').innerHTML = tagChips(tags, tagFs, base.length, list);
   if(tagFs.size || q) $('#sSub').textContent = `${list.length} von ${videos.length} Videos`;
   $('#selbtn').textContent = selMode ? 'Fertig' : 'Auswählen';
   document.body.classList.toggle('selecting', selMode);
   $('#grid').innerHTML = list.map((v, i) => `<button class="vb press ${picked.has(v.name) ? 'picked' : ''}" data-v="${esc(v.name)}" style="animation-delay:${selMode ? 0 : Math.min(i, 12) * 25}ms">
-    ${thumb(v.name, (secsOf(v).length > 1 ? `<span class="nex">${secsOf(v).length} Übungen</span>` : '') + (v.duration ? `<span class="len">${Math.floor(v.duration / 60)}:${String(Math.round(v.duration % 60)).padStart(2, '0')}</span>` : ''))}
+    ${thumb(v.name, (v.fav ? `<span class="favb" aria-label="Favorit">${IC.star}</span>` : '') + (secsOf(v).length > 1 ? `<span class="nex">${secsOf(v).length} Übungen</span>` : '') + (v.duration ? `<span class="len">${Math.floor(v.duration / 60)}:${String(Math.round(v.duration % 60)).padStart(2, '0')}</span>` : ''))}
     <div class="m"><span>${esc(v.title)}</span><span class="tg">${esc(v.tags.join(', ') || 'ohne Tags')}</span><span class="a">@${esc(v.uploader)}</span></div></button>`).join('')
     || `<div class="card empty" style="grid-column:1/-1">${videos.length ? 'Nichts gefunden.' : 'Noch keine Videos. Tippe unten auf + und merk dir einen Link – Reel auf dem Mac lädt ihn.'}</div>`;
   updateBadge(); drawSelBar();
@@ -541,8 +549,8 @@ $('#chips').addEventListener('click', e => { const b = e.target.closest('.chip')
    Die übrigen Tags zeigen, wie viele Videos übrig blieben – Tags ohne Treffer verschwinden. */
 function tagChips(tags, sel, total, list){
   return `<button class="chip press ${sel.size ? '' : 'on'}" data-t="">Alle <span class="c">${total}</span></button>` +
-    tags.map(([t]) => { const on = sel.has(t), n = on ? list.length : list.filter(v => v.tags.includes(t)).length;
-      return on || n ? `<button class="chip press ${on ? 'on' : ''}" data-t="${esc(t)}" aria-pressed="${on}">${esc(t)}${on ? '' : ` <span class="c">${n}</span>`}</button>` : ''; }).join('');
+    tags.map(([t]) => { const on = sel.has(t), n = on ? list.length : list.filter(v => hasTag(v, t)).length;
+      return on || n ? `<button class="chip press ${on ? 'on' : ''} ${t === FAV ? 'favchip' : ''}" data-t="${esc(t)}" aria-pressed="${on}">${t === FAV ? IC.star + 'Favoriten' : esc(t)}${on ? '' : ` <span class="c">${n}</span>`}</button>` : ''; }).join('');
 }
 $('#search').addEventListener('input', e => { q = e.target.value.trim().toLowerCase(); drawS(); });
 $('#grid').addEventListener('click', e => { const b = e.target.closest('.vb'); if(!b) return;
@@ -645,6 +653,7 @@ $('#addbtn').onclick = () => openCapture();
 async function openVideo(name){
   const v = V(name); if(!v) return;
   const all = tagCounts().map(x => x[0]);
+  const favBtn = () => `<button class="icon-btn press favbtn ${v.fav ? 'on' : ''}" id="vfav" aria-pressed="${v.fav}" aria-label="Favorit">${IC.star}</button>`;
   sheet(v.title, `<video id="svid" controls playsinline loop preload="metadata" poster="${thumbs.get(name)?.src || ''}"></video>
     <div><div class="label" style="margin-bottom:8px">Titel</div><input class="note titlein" id="vtitle" value="${esc(v.title)}" placeholder="${esc(titleOf({caption:v.caption, uploader:v.uploader}))}" autocomplete="off" enterkeyhint="done" aria-label="Titel"></div>
     <dl class="kv"><dt>Account</dt><dd>@${esc(v.uploader)}${v.uploader_name ? ` <span class="muted">${esc(v.uploader_name)}</span>` : ''}</dd>
@@ -657,7 +666,8 @@ async function openVideo(name){
     <button class="cutopen press" id="vcut"><span><b>${secsOf(v).length ? `${secsOf(v).length} Übung${secsOf(v).length > 1 ? 'en' : ''} markiert` : 'Übungen markieren'}</b>
       <small>${secsOf(v).length ? esc(secsOf(v).map(x => x.name || 'Ohne Namen').join(' · ')) : capOf(v).exercises.length > 1 && !carouselExercise(v) ? `Die Caption nennt ${capOf(v).exercises.length} Übungen – teil das Video in einzelne Übungen auf` : 'Mehrere Übungen in einem Video? Teil es in Abschnitte auf'}</small></span>${IC.next}</button>
     <button class="pill pill-white big press" id="totr">Zu einem Training hinzufügen</button>
-    <button class="pill big press" id="vdel" style="background:none;color:var(--text-3)">Video löschen</button>`);
+    <button class="pill big press" id="vdel" style="background:none;color:var(--text-3)">Video löschen</button>`, favBtn());
+  $('#vfav').onclick = async () => { await toggleFav(v); const b = $('#vfav'); b.classList.toggle('on', v.fav); b.setAttribute('aria-pressed', v.fav); drawS(); };
   tempLink(name).then(u => { const el = $('#svid'); if(el) setupVideo(el, u); }).catch(e => island('Video lässt sich nicht laden: ' + e.message, true));
   const drawTags = () => {
     const hints = tagHintsFor(v);

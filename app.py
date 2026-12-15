@@ -427,6 +427,7 @@ def scan_library(root: Path):
             "added": m.get("added", ""),
             "duration": m.get("duration"),
             "tags": tags,
+            "fav": bool(m.get("fav")),
             "index": m.get("index"),
             "thumb": thumb_of(f).name if thumb_of(f).exists() else "",
             "sections": m.get("sections") or [],
@@ -442,7 +443,7 @@ def scan_library(root: Path):
 
 def write_index(root: Path, videos: list):
     """reel-index.json für die Web-App – nur schreiben, wenn sich etwas geändert hat."""
-    keep = ("name", "title", "uploader", "uploader_name", "url", "caption", "note", "added", "duration", "tags", "thumb", "index", "sections", "sthumbs")
+    keep = ("name", "title", "uploader", "uploader_name", "url", "caption", "note", "added", "duration", "tags", "fav", "thumb", "index", "sections", "sthumbs")
     items = [{k: v[k] for k in keep} for v in videos]
     path = root / INDEX_FILE
     try:
