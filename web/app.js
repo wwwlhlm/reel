@@ -325,7 +325,7 @@ function drawT(){
       const sum = `${e.sets} × ${amount(e)}${e.kg ? ` · ${kgTxt(e.kg)}` : ''}${e.rest ? ` · ${e.rest} s Pause` : ''}`;
       return `<div class="card ex ${open ? 'open' : ''}" data-i="${i}">
       ${exThumb(e)}
-      <button class="exmain" data-toggle aria-expanded="${open}"><span class="nm">${title}${e.v && !v ? '' : `<span class="ren" data-rename role="button" aria-label="Namen ändern">${IC.pen}</span>`}</span><span class="sum">${esc(sum)}</span></button>
+      <button class="exmain" data-toggle aria-expanded="${open}"><span class="nmrow"><span class="nm">${title}</span>${e.v && !v ? '' : `<span class="ren" data-rename role="button" aria-label="Namen ändern">${IC.pen}</span>`}</span><span class="sum">${esc(sum)}</span></button>
       <div class="order"><button data-m="-1" aria-label="Nach oben" ${i ? '' : 'disabled'}>↑</button><button data-m="1" aria-label="Nach unten" ${i < t.ex.length - 1 ? '' : 'disabled'}>↓</button></div>
       <div class="exwrap"><div><div class="exedit">
         <div class="steps">
@@ -372,10 +372,15 @@ function drawT(){
 /* Übung umbenennen: Stift im Titel macht den Titel zum Eingabefeld.
    Video-Übungen: Name gilt fürs Video bzw. den Abschnitt, also überall gleich. */
 function renameEx(t, row, ex){
-  const main = row.querySelector('.exmain'), sum = main.querySelector('.sum').outerHTML;
+  // Gleiche Schrift und Zeilenhöhe wie der Titel, damit beim Umschalten nichts springt
+  const main = row.querySelector('.exmain'), sum = main.querySelector('.sum').outerHTML, h0 = main.querySelector('.nm').offsetHeight;
   const box = document.createElement('div'); box.className = 'exmain editing';
-  box.innerHTML = `<input class="exname" value="${esc(ex.v ? exTitle(ex) : ex.name || '')}" placeholder="${ex.v && !secOf(ex.v, ex.s) ? 'Leer = Titel aus der Caption' : 'Name der Übung'}" aria-label="Name der Übung" enterkeyhint="done" autocomplete="off">${sum}`;
-  main.replaceWith(box); const inp = box.querySelector('input'); inp.focus(); inp.select();
+  box.innerHTML = `<span class="nmrow"><textarea class="exname" rows="1" placeholder="${ex.v && !secOf(ex.v, ex.s) ? 'Leer = Titel aus der Caption' : 'Name der Übung'}" aria-label="Name der Übung" enterkeyhint="done" autocomplete="off" spellcheck="false"></textarea><span class="ren on" aria-hidden="true">${IC.pen}</span></span>${sum}`;
+  const inp = box.querySelector('textarea'); inp.value = ex.v ? exTitle(ex) : ex.name || '';
+  main.replaceWith(box);
+  // höchstens so hoch wie der Titel vorher – längerer Text scrollt im Feld
+  const fit = () => { inp.style.height = '0'; inp.style.height = Math.min(inp.scrollHeight, Math.max(h0, 20)) + 'px'; };
+  fit(); inp.oninput = fit; inp.focus({preventScroll:true}); inp.select();
   let done = false;
   const redraw = () => { const y = scrollY; drawT(); scrollTo(0, y); };
   const commit = async () => { if(done) return; done = true; const val = inp.value.trim();
