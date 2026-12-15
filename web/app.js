@@ -373,7 +373,6 @@ function drawT(){
       return `<div class="card ex ${open ? 'open' : ''}" data-i="${i}">
       ${exThumb(e)}
       <button class="exmain" data-toggle aria-expanded="${open}"><span class="nm" ${e.v && !v ? '' : 'data-rename'}>${title}</span><span class="sum">${esc(sum)}</span></button>
-      <div class="order"><button data-m="-1" aria-label="Nach oben" ${i ? '' : 'disabled'}>↑</button><button data-m="1" aria-label="Nach unten" ${i < t.ex.length - 1 ? '' : 'disabled'}>↓</button></div>
       <div class="exwrap"><div><div class="exedit">
         <div class="steps">
           <div class="step"><button data-k="sets" data-d="-1" aria-label="Weniger Sätze">−</button><span>${e.sets}<small>×</small></span><button data-k="sets" data-d="1" aria-label="Mehr Sätze">+</button></div>
@@ -403,7 +402,8 @@ function drawT(){
     const row = e.target.closest('.ex'); if(!row) return; const i = +row.dataset.i, ex = t.ex[i];
     if(e.target.closest('[data-rename]') && openEx === i){ renameEx(t, row, ex); return; }
     if(e.target.closest('[data-fav]')){ const v = V(ex.v); if(v) toggleFav(v, () => { const b = row.querySelector('[data-fav]'); if(b){ b.classList.toggle('on', v.fav); b.setAttribute('aria-pressed', v.fav); } }); return; }
-    if(e.target.closest('[data-toggle]')){ openEx = openEx === i ? -1 : i;
+    if(dragJustEnded){ dragJustEnded = false; return; }
+    if(e.target.closest('[data-toggle]') || e.target.closest('.ex > .thumb')){ openEx = openEx === i ? -1 : i;
       // ohne Neuzeichnen umschalten, damit Auf- und Zuklappen weich animiert
       document.querySelectorAll('#tview .ex').forEach(c => { const on = +c.dataset.i === openEx; c.classList.toggle('open', on); c.querySelector('[data-toggle]').setAttribute('aria-expanded', on); });
       if($('#startlbl')) $('#startlbl').textContent = startLbl(t);
@@ -419,6 +419,73 @@ function drawT(){
     else return;
     trChanged(t.id); const y = scrollY; drawT(); scrollTo(0, y);
   };
+  exDrag(t);
+}
+/* Übungen verschieben: lange auf den Kopf einer Karte drücken (Touch) bzw. mit der Maus ziehen.
+   Die Karte hebt sich, folgt dem Finger 1:1, die anderen weichen aus; beim Loslassen gleitet sie an ihren Platz. */
+let dragJustEnded = false, exDragging = false;
+document.addEventListener('touchmove', e => { if(exDragging) e.preventDefault(); }, {passive:false});   // während des Ziehens nicht scrollen
+function exDrag(t){
+  const list = () => [...document.querySelectorAll('#tview .ex')];
+  let pend = null, D = null;
+  const head = el => el.closest('.ex') && !el.closest('.exwrap, .ex > .thumb, input, textarea, button:not(.exmain)');
+  $('#tview').onpointerdown = e => {
+    if(e.button > 0 || !head(e.target) || t.ex.length < 2) return;
+    const row = e.target.closest('.ex');
+    pend = {row, x:e.clientX, y:e.clientY, id:e.pointerId, touch:e.pointerType !== 'mouse'};
+    if(pend.touch) pend.timer = setTimeout(() => lift(e.clientY), 380);
+  };
+  function lift(y){
+    if(!pend) return; const p = pend; pend = null;
+    const rows = list(), i = rows.indexOf(p.row), rects = rows.map(r => r.getBoundingClientRect());
+    const gap = rows[1] ? rects[1].top - rects[0].bottom : 8;
+    D = {i, to:i, rows, tops:rects.map(r => r.top + scrollY), hs:rects.map(r => r.height), gap, y0:y + scrollY, y, row:p.row};
+    exDragging = true; try{ p.row.setPointerCapture(p.id); }catch{}
+    p.row.classList.add('lifted'); document.body.classList.add('exdragging');
+    rows.forEach(r => { if(r !== p.row) r.classList.add('shifting'); });
+    navigator.vibrate?.(12); tick();
+  }
+  function place(){
+    const dy = D.y + scrollY - D.y0, mid = D.tops[D.i] + dy + D.hs[D.i] / 2;
+    let to = D.i;
+    D.rows.forEach((r, k) => { const c = D.tops[k] + D.hs[k] / 2; if(k > D.i && mid > c) to = Math.max(to, k); if(k < D.i && mid < c) to = Math.min(to, k); });
+    if(to !== D.to){ D.to = to; navigator.vibrate?.(6); }
+    const sh = D.hs[D.i] + D.gap;
+    D.rows.forEach((r, k) => { if(k === D.i) return;
+      const off = D.i < k && k <= to ? -sh : to <= k && k < D.i ? sh : 0; r.style.transform = off ? `translateY(${off}px)` : ''; });
+    D.row.style.transform = `translateY(${dy}px) scale(1.02)`;
+  }
+  // am Bildschirmrand weiterscrollen
+  function tick(){ if(!D) return; const edge = 90, v = D.y < edge ? -(edge - D.y) / 6 : D.y > innerHeight - edge - 60 ? (D.y - innerHeight + edge + 60) / 6 : 0;
+    if(v) scrollBy(0, v); place(); requestAnimationFrame(tick); }
+  const move = e => {
+    if(pend && e.pointerId === pend.id){ const d = Math.hypot(e.clientX - pend.x, e.clientY - pend.y);
+      if(pend.touch){ if(d > 8){ clearTimeout(pend.timer); pend = null; } }   // Finger bewegt sich: das ist Scrollen
+      else if(d > 6) lift(pend.y);
+      return; }
+    if(D){ D.y = e.clientY; }
+  };
+  const up = () => {
+    if(pend){ clearTimeout(pend.timer); pend = null; }
+    if(!D) return; const d = D; D = null; exDragging = false; dragJustEnded = true; setTimeout(() => { dragJustEnded = false; }, 350);
+    const sh = d.hs[d.i] + d.gap;
+    // Ziel: Platz der Karte, an deren Stelle sie rückt
+    const target = d.to > d.i ? d.tops[d.to] + d.hs[d.to] - d.hs[d.i] : d.tops[d.to];
+    d.row.classList.remove('lifted'); d.row.classList.add('dropping');
+    d.row.style.transform = `translateY(${target - d.tops[d.i]}px)`;
+    const finish = () => { document.body.classList.remove('exdragging');
+      if(d.to !== d.i){ const [m] = t.ex.splice(d.i, 1); t.ex.splice(d.to, 0, m);
+        if(openEx === d.i) openEx = d.to; else if(openEx > d.i && openEx <= d.to) openEx--; else if(openEx < d.i && openEx >= d.to) openEx++;
+        trChanged(t.id); }
+      const y = scrollY; drawT(); scrollTo(0, y); };
+    reduceMotion.matches ? finish() : setTimeout(finish, 320);
+  };
+  $('#tview').onpointermove = move; $('#tview').onpointerup = up; $('#tview').onpointercancel = up;
+  // Tastatur: Alt + Pfeil verschiebt die fokussierte Übung
+  $('#tview').onkeydown = e => { if(!e.altKey || !/^Arrow(Up|Down)$/.test(e.key)) return; const row = e.target.closest('.ex'); if(!row) return;
+    e.preventDefault(); const i = +row.dataset.i, j = i + (e.key === 'ArrowUp' ? -1 : 1); if(j < 0 || j >= t.ex.length) return;
+    [t.ex[i], t.ex[j]] = [t.ex[j], t.ex[i]]; if(openEx === i) openEx = j; else if(openEx === j) openEx = i; trChanged(t.id); drawT();
+    document.querySelector(`#tview .ex[data-i="${j}"] .exmain`)?.focus(); };
 }
 /* Übung umbenennen: bei aufgeklappter Übung macht ein Tipp auf den Titel ihn zum Eingabefeld.
    Video-Übungen: Name gilt fürs Video bzw. den Abschnitt, also überall gleich. */
