@@ -76,6 +76,12 @@ svg{display:block}
 .ex .exmain{padding:4px 0;align-self:stretch;justify-content:center}
 .ex .exmain .nm{font-size:15px}
 .ex.open{background:var(--surface-2)}
+.ren{display:none;vertical-align:-3px;margin-left:6px;width:24px;height:24px;border-radius:50%;place-items:center;color:var(--text-2);background:var(--surface-3)}
+.ren .ico{width:13px;height:13px}
+.ren:hover{color:var(--text)}
+.ex.open .ren{display:inline-grid}
+.ex.open .exmain .nm{-webkit-line-clamp:unset;display:block}
+.exmain.editing .exname{font-size:15px;border-bottom-color:var(--accent)}
 .exwrap{grid-column:1/-1;display:grid;grid-template-rows:0fr;transition:grid-template-rows .5s var(--spring)}
 .exwrap>div{overflow:hidden;min-height:0}
 .ex.open .exwrap{grid-template-rows:1fr}
@@ -94,7 +100,6 @@ svg{display:block}
 .exedit .step span{min-width:44px}
 .exedit .unit button{height:30px}
 .exedit .exname{border-bottom:1px dashed var(--border-2)}
-.exhint{font-size:12px;color:var(--text-3);margin-top:-6px}
 .exdel{align-self:flex-start;font-size:13px;color:var(--text-3);padding:4px 0}
 .exdel:hover{color:var(--bad)}
 .startbar{display:flex;justify-content:center;pointer-events:none}
