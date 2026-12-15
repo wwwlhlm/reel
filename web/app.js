@@ -27,8 +27,14 @@ function ago(iso){
   return days <= 0 ? 'heute' : days === 1 ? 'gestern' : days < 14 ? `vor ${days} Tagen` : days < 60 ? `vor ${Math.round(days/7)} Wochen` : `vor ${Math.round(days/30)} Monaten`;
 }
 let islT;
-function island(t, err){ $('#islandText').textContent = t; $('#island .dot').style.background = err ? 'var(--bad)' : 'var(--good)';
-  $('#island').classList.add('show'); clearTimeout(islT); islT = setTimeout(() => $('#island').classList.remove('show'), err ? 4500 : 1900); }
+// Meldung oben; mit act = {label, fn} erscheint ein Knopf, z. B. «Rückgängig»
+function island(t, err, act){ $('#islandText').textContent = t; $('#island .dot').style.background = err ? 'var(--bad)' : 'var(--good)';
+  const b = $('#islandAct'); b.hidden = !act; b.textContent = act?.label || '';
+  b.onclick = act ? () => { $('#island').classList.remove('show'); clearTimeout(islT); act.fn(); } : null;
+  $('#island').classList.add('show'); clearTimeout(islT); islT = setTimeout(() => $('#island').classList.remove('show'), act ? 5000 : err ? 4500 : 1900); }
+// Ohne diesen Listener zeigt Safari auf dem iPhone :active nicht – Knöpfe gäben beim Drücken keine Rückmeldung
+document.addEventListener('touchstart', () => {}, {passive:true});
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 /* ═══════════ Dropbox ═══════════ */
 const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -255,30 +261,61 @@ function sheet(title, body){
 }
 function closeSheet(){ $('#sheet').classList.remove('open'); $('#scrim').classList.remove('open'); document.body.style.overflow = '';
   const vid = $('#sheet video'); if(vid){ vid.pause(); } }
-/* Blatt nach unten wischen zum Schliessen: am Griff jederzeit, sonst wenn der Inhalt ganz oben ist */
+/* Blatt ziehen: folgt dem Finger 1:1, nach oben mit Widerstand. Beim Loslassen übernimmt eine Feder das Tempo des Fingers;
+   ob es schliesst, entscheidet die hochgerechnete Endposition. Ein Blatt in Bewegung lässt sich jederzeit wieder greifen. */
 (() => {
-  const sh = $('#sheet'), scrim = $('#scrim'); let st = null;
+  const sh = $('#sheet'), scrim = $('#scrim'); let st = null, anim = 0, dyNow = 0;
+  const draggable = () => getComputedStyle($('.grab')).display !== 'none';
   const scroller = el => { for(; el && el !== sh; el = el.parentElement){ if(el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el; } return null; };
+  const rubber = (x, d) => (x * d * .55) / (d + .55 * Math.abs(x));
+  const project = v => (v / 1000) * .998 / (1 - .998);
+  const setDy = y => { dyNow = y; sh.style.setProperty('--dy', y + 'px'); scrim.style.opacity = Math.max(0, Math.min(1, 1 - y / sh.offsetHeight)); };
+  const grabStyle = on => { sh.classList.toggle('drag', on); scrim.classList.toggle('drag', on); };
+  const settle = () => { grabStyle(false); scrim.style.opacity = ''; sh.style.removeProperty('--dy'); dyNow = 0; };
+  const finishClose = () => { cancelAnimationFrame(anim); anim = 0; grabStyle(true); closeSheet();
+    requestAnimationFrame(() => requestAnimationFrame(() => { grabStyle(false); scrim.style.opacity = ''; sh.style.removeProperty('--dy'); dyNow = 0; })); };
+  function spring(to, v, damping, response, done){
+    cancelAnimationFrame(anim); let x = dyNow, last = performance.now();
+    const k = (2 * Math.PI / response) ** 2, c = 4 * Math.PI * damping / response;
+    const step = now => { const dt = Math.min(.032, (now - last) / 1000); last = now;
+      v += (-k * (x - to) - c * v) * dt; x += v * dt; setDy(x);
+      if(Math.abs(x - to) < .5 && Math.abs(v) < 8){ setDy(to); anim = 0; done(); return; }
+      anim = requestAnimationFrame(step); };
+    anim = requestAnimationFrame(step);
+  }
+  // Wo steht das Blatt gerade, gemessen an der offenen Position? (für Greifen mitten im Schliessen)
+  const liveDy = () => { const ty = new DOMMatrix(getComputedStyle(sh).transform).m42;
+    return ty - (document.documentElement.classList.contains('fit') ? -sh.offsetHeight : 0); };
   sh.addEventListener('touchstart', e => {
-    if(!sh.classList.contains('open') || e.touches.length > 1 || e.target.closest('input,textarea,.chips,.ctl')) return;
-    const t = e.touches[0], sc = scroller(e.target);
-    st = {y:t.clientY, x:t.clientX, time:Date.now(), grab:!!e.target.closest('.grab'), sc, dir:null, dy:0};
+    if(e.touches.length > 1 || !draggable() || e.target.closest('input,textarea,.chips,.ctl')) return;
+    const t = e.touches[0]; let caught = false;
+    if(anim){ cancelAnimationFrame(anim); anim = 0; caught = true; }
+    else if(!sh.classList.contains('open')){
+      if(getComputedStyle(sh).visibility === 'hidden') return;
+      const dy = liveDy(); if(!(dy > 0 && dy < sh.offsetHeight * .95)) return;
+      grabStyle(true); setDy(dy); sh.classList.add('open'); scrim.classList.add('open'); document.body.style.overflow = 'hidden'; caught = true;
+    }
+    st = {y0:t.clientY - dyNow, x:t.clientX, y:t.clientY, grab:!!e.target.closest('.grab'), sc:scroller(e.target), dir:caught ? 'move' : null, hist:[{y:dyNow, t:performance.now()}]};
   }, {passive:true});
   sh.addEventListener('touchmove', e => {
     if(!st) return; const t = e.touches[0], dy = t.clientY - st.y, dx = t.clientX - st.x;
-    if(!st.dir){ if(Math.abs(dy) < 6 && Math.abs(dx) < 6) return;
-      st.dir = Math.abs(dy) > Math.abs(dx) && dy > 0 && (st.grab || !st.sc || st.sc.scrollTop <= 0) ? 'down' : 'none';
-      if(st.dir === 'down'){ sh.classList.add('drag'); scrim.classList.add('drag'); st.y = t.clientY; } }
-    if(st.dir !== 'down') return;
-    e.preventDefault(); st.dy = Math.max(0, t.clientY - st.y);
-    sh.style.setProperty('--dy', st.dy + 'px'); scrim.style.opacity = Math.max(0, 1 - st.dy / sh.offsetHeight);
+    if(!st.dir){ if(Math.abs(dy) < 8 && Math.abs(dx) < 8) return;
+      const free = st.grab || !st.sc;
+      st.dir = Math.abs(dy) > Math.abs(dx) && (dy > 0 ? free || st.sc.scrollTop <= 0 : free) ? 'move' : 'none';
+      if(st.dir === 'move'){ grabStyle(true); st.y0 = t.clientY - dyNow; } }
+    if(st.dir !== 'move') return;
+    e.preventDefault();
+    const raw = t.clientY - st.y0; setDy(raw < 0 ? rubber(raw, sh.offsetHeight) : raw);
+    const now = performance.now(); st.hist.push({y:dyNow, t:now}); while(st.hist.length > 2 && now - st.hist[0].t > 100) st.hist.shift();
   }, {passive:false});
   const end = () => {
-    if(!st) return; const s = st; st = null; if(s.dir !== 'down') return;
-    sh.classList.remove('drag'); scrim.classList.remove('drag'); scrim.style.opacity = '';
-    const fast = s.dy / Math.max(1, Date.now() - s.time) > .5;
-    if(s.dy > Math.min(140, sh.offsetHeight * .3) || (fast && s.dy > 30)){ closeSheet(); setTimeout(() => sh.style.removeProperty('--dy'), 500); }
-    else sh.style.removeProperty('--dy');
+    if(!st) return; const s = st; st = null;
+    if(s.dir !== 'move'){ if(dyNow){ spring(0, 0, 1, .3, settle); } return; }
+    const a = s.hist[0], b = s.hist[s.hist.length - 1], v = b.t > a.t ? (b.y - a.y) / ((b.t - a.t) / 1000) : 0;
+    const h = sh.offsetHeight, close = dyNow > 0 && dyNow + project(v) > h * .5;
+    if(reduceMotion.matches){ close ? finishClose() : settle(); return; }
+    if(close) spring(h + 24, Math.max(v, 0), 1, .3, finishClose);
+    else spring(0, v, Math.abs(v) > 300 ? .8 : 1, .3, settle);   // nach einem Wurf leicht federn, sonst ruhig
   };
   sh.addEventListener('touchend', end); sh.addEventListener('touchcancel', end);
 })();
@@ -364,7 +401,9 @@ function drawT(){
     if(st && st.dataset.k === 'kg'){ const kg = kgStep(ex.kg, +st.dataset.d); if(kg) ex.kg = kg; else delete ex.kg; }
     else if(st){ const k = st.dataset.k, d = +st.dataset.d, step = k === 'sets' ? 1 : k === 'rest' ? 15 : ex.mode === 'zeit' ? 5 : 1; ex[k] = Math.max(k === 'rest' ? 0 : 1, ex[k] + d * step); }
     else if(md){ if(ex.mode !== md.dataset.mode){ ex.mode = md.dataset.mode; ex.val = ex.mode === 'zeit' ? 30 : 10; } }
-    else if(mv){ if(mv.dataset.m === 'x'){ t.ex.splice(i, 1); openEx = -1; }
+    else if(mv){ if(mv.dataset.m === 'x'){ const [gone] = t.ex.splice(i, 1); openEx = -1;
+        island(`«${exTitle(gone) || 'Übung'}» entfernt`, false, {label:'Rückgängig', fn:() => {
+          t.ex.splice(Math.min(i, t.ex.length), 0, gone); trChanged(t.id); if(openT === t.id){ const y = scrollY; drawT(); scrollTo(0, y); } }}); }
       else { const j = i + +mv.dataset.m; if(j < 0 || j >= t.ex.length) return; [t.ex[i], t.ex[j]] = [t.ex[j], t.ex[i]]; if(openEx === i) openEx = j; else if(openEx === j) openEx = i; } }
     else return;
     trChanged(t.id); const y = scrollY; drawT(); scrollTo(0, y);
@@ -773,17 +812,23 @@ function cutTimeline(){
   const tl = $('#ctl'); let drag = null;
   const at = e => { const r = tl.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (CUT.dur || 0); };
   tl.addEventListener('pointerdown', e => { if(!CUT.dur) return; const mk = e.target.closest('.cmk');
-    if(mk){ CUT.sel = +mk.dataset.m; drag = 'mark'; $('#cvid').pause(); } else { drag = 'seek'; if(CUT.sel >= 0){ CUT.sel = -1; cutTrack(); cutList(); } }
-    tl.setPointerCapture(e.pointerId); drag === 'mark' ? cutMove(CUT.sel, at(e)) : cutSeek(at(e)); });
-  tl.addEventListener('pointermove', e => { if(!drag) return; drag === 'mark' ? cutMove(CUT.sel, at(e)) : cutSeek(at(e)); });
-  ['pointerup', 'pointercancel'].forEach(ev => tl.addEventListener(ev, () => { drag = null; }));
+    tl.setPointerCapture(e.pointerId);
+    if(mk){ CUT.sel = +mk.dataset.m; $('#cvid').pause();
+      // Abstand zwischen Finger und Markierung merken – sie springt nicht unter den Finger
+      drag = {mark:true, off:at(e) - CUT.secs[CUT.sel].start, x0:e.clientX, moved:false}; cutTrack(); cutList(); cutInfo(); return; }
+    drag = {mark:false}; if(CUT.sel >= 0){ CUT.sel = -1; cutTrack(); cutList(); } cutSeek(at(e)); });
+  tl.addEventListener('pointermove', e => { if(!drag) return;
+    if(drag.mark){ if(!drag.moved && Math.abs(e.clientX - drag.x0) < 5) return; drag.moved = true; cutMove(CUT.sel, at(e) - drag.off); }
+    else cutSeek(at(e)); });
+  ['pointerup', 'pointercancel'].forEach(ev => tl.addEventListener(ev, () => { if(drag?.mark && !drag.moved) cutSeek(CUT.secs[CUT.sel]?.start ?? 0); drag = null; }));
 }
 function cutListEvents(){
   const list = $('#clist'); let lp = null, long = false;
   list.addEventListener('click', e => {
     if(long){ long = false; return; }
     const row = e.target.closest('.csec'); if(!row) return; const i = +row.dataset.i, s = CUT.secs[i];
-    if(e.target.closest('[data-del]')){ CUT.secs.splice(i, 1); CUT.sel = -1; if(CUT.loop === i) CUT.loop = -1; else if(CUT.loop > i) CUT.loop--; cutChanged(); return; }
+    if(e.target.closest('[data-del]')){ const [gone] = CUT.secs.splice(i, 1); CUT.sel = -1; if(CUT.loop === i) CUT.loop = -1; else if(CUT.loop > i) CUT.loop--; cutChanged();
+      island('Markierung entfernt', false, {label:'Rückgängig', fn:() => { if(!CUT || CUT.secs.includes(gone)) return; CUT.secs.push(gone); cutSorted(); cutChanged(); }}); return; }
     if(e.target.closest('[data-loop]')){ CUT.loop = CUT.loop === i ? -1 : i; if(CUT.loop >= 0){ cutSeek(s.start); $('#cvid').play().catch(() => {}); } cutDraw(); return; }
     if(e.target.matches('input')){ if(CUT.sel !== i){ CUT.sel = i; cutTrack(); row.parentNode.querySelectorAll('.csec').forEach(r => r.classList.toggle('sel', r === row)); } return; }
     CUT.sel = CUT.sel === i ? -1 : i; cutSeek(s.start); cutDraw();
@@ -904,29 +949,40 @@ document.addEventListener('keydown', e => {
 
 /* ─── Vorschau bei langem Drücken (Sammlung, Trainings, Auswahl, Eingang) ─── */
 {
-  let timer = null, start = null, open = false, suppress = false;
+  let timer = null, start = null, open = false, suppress = false, tile = null;
+  const tileOf = el => el.closest('.vb .thumb, .pick button .thumb, .ex .thumb, [data-th]') || el.closest('.vb');
+  // Kachel-Rechteck auf das Video abbilden (gleicher Weg hinein und hinaus)
+  const fromTile = (box, r) => { const v = box.querySelector('video').getBoundingClientRect(), b = box.getBoundingClientRect();
+    const s = Math.min(r.width / v.width, r.height / v.height); return `translate(${r.left + r.width / 2 - (v.left + v.width / 2)}px,${r.top + r.height / 2 - (v.top + v.height / 2)}px) scale(${s})`; };
   const target = el => el.closest('.vb')?.dataset.v || el.closest('[data-th]')?.dataset.th || '';
   const show = key => {
     const [name, sid] = splitKey(key), v = V(name); if(!v) return;
     const sec = secOf(name, sid);   // Übung aus einem aufgeteilten Video: nur diesen Abschnitt zeigen
     open = true; suppress = true; navigator.vibrate?.(10);
+    const r = tile?.getBoundingClientRect(); tile?.classList.remove('pressing');
     const o = $('#peek'); o.hidden = false;
     o.innerHTML = `<div class="peekbox"><video id="peekvid" playsinline loop poster="${(thumbs.get(key) || thumbs.get(name))?.src || ''}"></video>
       <div class="peekmeta"><b>${esc(sec?.name || v.title)}</b><span>@${esc(v.uploader)}${v.tags.length ? ' · ' + esc(v.tags.join(', ')) : ''}</span></div></div>`;
-    requestAnimationFrame(() => o.classList.add('on'));
+    const box = o.querySelector('.peekbox');
+    if(r && !reduceMotion.matches){ box.style.transition = 'none'; box.style.transform = fromTile(box, r); box.getBoundingClientRect(); box.style.transition = ''; }
+    requestAnimationFrame(() => { o.classList.add('on'); box.style.transform = ''; });
     clipTo($('#peekvid'), sec);
     tempLink(name).then(u => { const el = $('#peekvid'); if(el && open) setupVideo(el, u + (sec ? '#t=' + sec.start : '')); }).catch(() => {});
   };
-  const hide = () => { clearTimeout(timer); timer = null; if(!open) return; open = false;
+  const unpress = () => { tile?.classList.remove('pressing'); };
+  const hide = () => { clearTimeout(timer); timer = null; unpress(); if(!open) return; open = false;
     const o = $('#peek'); o.classList.remove('on'); const vid = $('#peekvid'); vid?.pause();
-    setTimeout(() => { if(!open){ o.hidden = true; o.innerHTML = ''; } }, 200); };
+    const box = o.querySelector('.peekbox'), r = tile?.isConnected && tile.getBoundingClientRect();
+    if(box && r && !reduceMotion.matches) box.style.transform = fromTile(box, r);
+    setTimeout(() => { if(!open){ o.hidden = true; o.innerHTML = ''; } }, 320); };
   document.addEventListener('pointerdown', e => {
     if(e.button > 0 || W || CUT) return; const name = target(e.target); if(!name || !V(splitKey(name)[0])) return;
     start = {x:e.clientX, y:e.clientY}; clearTimeout(timer);
+    unpress(); tile = tileOf(e.target); tile?.classList.add('pressing');   // Kachel gibt langsam nach: «gleich passiert etwas»
     timer = setTimeout(() => show(name), 420);
   });
-  document.addEventListener('pointermove', e => { if(timer && !open && start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10){ clearTimeout(timer); timer = null; } });
-  ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { if(open) hide(); else { clearTimeout(timer); timer = null; } }));
+  document.addEventListener('pointermove', e => { if(timer && !open && start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10){ clearTimeout(timer); timer = null; unpress(); } });
+  ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { if(open) hide(); else { clearTimeout(timer); timer = null; unpress(); } }));
   addEventListener('blur', hide);
   // Klick nach einer Vorschau nicht als Antippen werten
   document.addEventListener('click', e => { if(suppress){ suppress = false; e.stopPropagation(); e.preventDefault(); } }, true);
