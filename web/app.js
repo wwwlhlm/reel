@@ -325,7 +325,7 @@ function drawT(){
       const sum = `${e.sets} × ${amount(e)}${e.kg ? ` · ${kgTxt(e.kg)}` : ''}${e.rest ? ` · ${e.rest} s Pause` : ''}`;
       return `<div class="card ex ${open ? 'open' : ''}" data-i="${i}">
       ${exThumb(e)}
-      <button class="exmain" data-toggle aria-expanded="${open}"><span class="nmrow"><span class="nm">${title}</span>${e.v && !v ? '' : `<span class="ren" data-rename role="button" aria-label="Namen ändern">${IC.pen}</span>`}</span><span class="sum">${esc(sum)}</span></button>
+      <button class="exmain" data-toggle aria-expanded="${open}"><span class="nm" ${e.v && !v ? '' : 'data-rename'}>${title}</span><span class="sum">${esc(sum)}</span></button>
       <div class="order"><button data-m="-1" aria-label="Nach oben" ${i ? '' : 'disabled'}>↑</button><button data-m="1" aria-label="Nach unten" ${i < t.ex.length - 1 ? '' : 'disabled'}>↓</button></div>
       <div class="exwrap"><div><div class="exedit">
         <div class="steps">
@@ -335,7 +335,8 @@ function drawT(){
           <div class="step"><button data-k="rest" data-d="-1" aria-label="Kürzere Pause">−</button><span>${e.rest}<small>s Pause</small></span><button data-k="rest" data-d="1" aria-label="Längere Pause">+</button></div>
           <div class="step kg"><button data-k="kg" data-d="-1" aria-label="Weniger Gewicht" ${e.kg ? '' : 'disabled'}>−</button><label><input class="kgin" data-kg="${i}" value="${e.kg ? String(e.kg).replace('.', ',') : ''}" placeholder="–" inputmode="decimal" enterkeyhint="done" aria-label="Gewicht in kg"><small>kg</small></label><button data-k="kg" data-d="1" aria-label="Mehr Gewicht">+</button></div>
         </div>
-        <button class="exdel" data-m="x">Aus dem Training entfernen</button></div></div></div>
+        <div class="exmove"><button data-m="-1" ${i ? '' : 'disabled'}>↑ Nach oben</button><button data-m="1" ${i < t.ex.length - 1 ? '' : 'disabled'}>↓ Nach unten</button>
+          <button class="exdel" data-m="x">Entfernen</button></div></div></div></div>
     </div>`; }).join('') || '<div class="card empty">Noch keine Übungen.<br>Füg welche aus deiner Sammlung hinzu.</div>'}
     <div class="addrow"><button class="newt press" id="addex">+ Aus der Sammlung</button><button class="newt press" id="addfree">+ Ohne Video</button></div>
     <button class="newt press" id="tdel" style="border-color:transparent;color:var(--text-3)">Training löschen</button>
@@ -353,7 +354,7 @@ function drawT(){
     if(e.target.closest('#tdel')){ confirmSheet(`«${t.name}» löschen?`, 'Das Training verschwindet auf allen Geräten. Die Videos bleiben.', 'Löschen', () => {
       trainings = trainings.filter(x => x !== t); trDeleted.add(t.id); trDirty.delete(t.id); clearTimeout(trT); trT = setTimeout(saveTrainings, 100); openT = null; drawT(); }); return; }
     const row = e.target.closest('.ex'); if(!row) return; const i = +row.dataset.i, ex = t.ex[i];
-    if(e.target.closest('[data-rename]')){ renameEx(t, row, ex); return; }
+    if(e.target.closest('[data-rename]') && openEx === i){ renameEx(t, row, ex); return; }
     if(e.target.closest('[data-toggle]')){ openEx = openEx === i ? -1 : i;
       // ohne Neuzeichnen umschalten, damit Auf- und Zuklappen weich animiert
       document.querySelectorAll('#tview .ex').forEach(c => { const on = +c.dataset.i === openEx; c.classList.toggle('open', on); c.querySelector('[data-toggle]').setAttribute('aria-expanded', on); });
@@ -369,13 +370,13 @@ function drawT(){
     trChanged(t.id); const y = scrollY; drawT(); scrollTo(0, y);
   };
 }
-/* Übung umbenennen: Stift im Titel macht den Titel zum Eingabefeld.
+/* Übung umbenennen: bei aufgeklappter Übung macht ein Tipp auf den Titel ihn zum Eingabefeld.
    Video-Übungen: Name gilt fürs Video bzw. den Abschnitt, also überall gleich. */
 function renameEx(t, row, ex){
   // Gleiche Schrift und Zeilenhöhe wie der Titel, damit beim Umschalten nichts springt
   const main = row.querySelector('.exmain'), sum = main.querySelector('.sum').outerHTML, h0 = main.querySelector('.nm').offsetHeight;
   const box = document.createElement('div'); box.className = 'exmain editing';
-  box.innerHTML = `<span class="nmrow"><textarea class="exname" rows="1" placeholder="${ex.v && !secOf(ex.v, ex.s) ? 'Leer = Titel aus der Caption' : 'Name der Übung'}" aria-label="Name der Übung" enterkeyhint="done" autocomplete="off" spellcheck="false"></textarea><span class="ren on" aria-hidden="true">${IC.pen}</span></span>${sum}`;
+  box.innerHTML = `<textarea class="exname" rows="1" placeholder="${ex.v && !secOf(ex.v, ex.s) ? 'Leer = Titel aus der Caption' : 'Name der Übung'}" aria-label="Name der Übung" enterkeyhint="done" autocomplete="off" spellcheck="false"></textarea>${sum}`;
   const inp = box.querySelector('textarea'); inp.value = ex.v ? exTitle(ex) : ex.name || '';
   main.replaceWith(box);
   // höchstens so hoch wie der Titel vorher – längerer Text scrollt im Feld
