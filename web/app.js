@@ -176,8 +176,11 @@ function metaToVideo(name, m){
 const FAV = '__fav';
 const hasTag = (v, t) => t === FAV ? !!v.fav : v.tags.includes(t);
 const tagCountsFav = () => { const n = videos.filter(v => v.fav).length; return n ? [[FAV, n], ...tagCounts()] : tagCounts(); };
-async function toggleFav(v){ try{ await saveMeta(v, {fav:!v.fav}); island(v.fav ? 'Zu den Favoriten hinzugefügt' : 'Aus den Favoriten entfernt'); }
-  catch(e){ island('Nicht gespeichert: ' + e.message, true); } }
+// Sofort umschalten, im Hintergrund speichern; schlägt das fehl, wieder zurück
+function toggleFav(v, show){
+  v.fav = !v.fav; show(); navigator.vibrate?.(10);
+  saveMeta(v, {fav:v.fav}).catch(e => { v.fav = !v.fav; show(); island('Favorit nicht gespeichert: ' + e.message, true); });
+}
 const secsOf = v => (v?.sections || []).filter(s => !s.skip);
 const secOf = (name, id) => id ? (V(name)?.sections || []).find(s => s.id === id && !s.skip) : null;
 const keyOf = (name, id) => id ? name + '#' + id : name;
@@ -399,7 +402,7 @@ function drawT(){
       trainings = trainings.filter(x => x !== t); trDeleted.add(t.id); trDirty.delete(t.id); clearTimeout(trT); trT = setTimeout(saveTrainings, 100); openT = null; drawT(); }); return; }
     const row = e.target.closest('.ex'); if(!row) return; const i = +row.dataset.i, ex = t.ex[i];
     if(e.target.closest('[data-rename]') && openEx === i){ renameEx(t, row, ex); return; }
-    if(e.target.closest('[data-fav]')){ const v = V(ex.v); if(v) toggleFav(v).then(() => { const b = row.querySelector('[data-fav]'); b.classList.toggle('on', v.fav); b.setAttribute('aria-pressed', v.fav); }); return; }
+    if(e.target.closest('[data-fav]')){ const v = V(ex.v); if(v) toggleFav(v, () => { const b = row.querySelector('[data-fav]'); if(b){ b.classList.toggle('on', v.fav); b.setAttribute('aria-pressed', v.fav); } }); return; }
     if(e.target.closest('[data-toggle]')){ openEx = openEx === i ? -1 : i;
       // ohne Neuzeichnen umschalten, damit Auf- und Zuklappen weich animiert
       document.querySelectorAll('#tview .ex').forEach(c => { const on = +c.dataset.i === openEx; c.classList.toggle('open', on); c.querySelector('[data-toggle]').setAttribute('aria-expanded', on); });
@@ -667,7 +670,7 @@ async function openVideo(name){
       <small>${secsOf(v).length ? esc(secsOf(v).map(x => x.name || 'Ohne Namen').join(' · ')) : capOf(v).exercises.length > 1 && !carouselExercise(v) ? `Die Caption nennt ${capOf(v).exercises.length} Übungen – teil das Video in einzelne Übungen auf` : 'Mehrere Übungen in einem Video? Teil es in Abschnitte auf'}</small></span>${IC.next}</button>
     <button class="pill pill-white big press" id="totr">Zu einem Training hinzufügen</button>
     <button class="pill big press" id="vdel" style="background:none;color:var(--text-3)">Video löschen</button>`, favBtn());
-  $('#vfav').onclick = async () => { await toggleFav(v); const b = $('#vfav'); b.classList.toggle('on', v.fav); b.setAttribute('aria-pressed', v.fav); drawS(); };
+  $('#vfav').onclick = () => toggleFav(v, () => { const b = $('#vfav'); if(b){ b.classList.toggle('on', v.fav); b.setAttribute('aria-pressed', v.fav); } drawS(); });
   tempLink(name).then(u => { const el = $('#svid'); if(el) setupVideo(el, u); }).catch(e => island('Video lässt sich nicht laden: ' + e.message, true));
   const drawTags = () => {
     const hints = tagHintsFor(v);
